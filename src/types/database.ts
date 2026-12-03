@@ -607,11 +607,283 @@ export type Database = {
           },
         ]
       }
+      clinic_invoice_settings: {
+        Row: {
+          bank_account: string | null
+          bank_name: string | null
+          clinic_id: number
+          created_at: string
+          default_vat_rate: string
+          id: number
+          invoice_series: string
+          invoice_type: string
+          next_invoice_number: number
+          provider: string
+          provider_api_url: string | null
+          provider_is_sandbox: boolean
+          provider_template_code: string | null
+          provider_username: string | null
+          seller_address: string | null
+          seller_email: string | null
+          seller_name: string
+          seller_phone: string | null
+          seller_tax_code: string | null
+          updated_at: string
+        }
+        Insert: {
+          bank_account?: string | null
+          bank_name?: string | null
+          clinic_id?: number
+          created_at?: string
+          default_vat_rate?: string
+          id?: never
+          invoice_series?: string
+          invoice_type?: string
+          next_invoice_number?: number
+          provider?: string
+          provider_api_url?: string | null
+          provider_is_sandbox?: boolean
+          provider_template_code?: string | null
+          provider_username?: string | null
+          seller_address?: string | null
+          seller_email?: string | null
+          seller_name?: string
+          seller_phone?: string | null
+          seller_tax_code?: string | null
+          updated_at?: string
+        }
+        Update: {
+          bank_account?: string | null
+          bank_name?: string | null
+          clinic_id?: number
+          created_at?: string
+          default_vat_rate?: string
+          id?: never
+          invoice_series?: string
+          invoice_type?: string
+          next_invoice_number?: number
+          provider?: string
+          provider_api_url?: string | null
+          provider_is_sandbox?: boolean
+          provider_template_code?: string | null
+          provider_username?: string | null
+          seller_address?: string | null
+          seller_email?: string | null
+          seller_name?: string
+          seller_phone?: string | null
+          seller_tax_code?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'clinic_invoice_settings_clinic_id_fkey'
+            columns: ['clinic_id']
+            isOneToOne: true
+            referencedRelation: 'clinics'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      invoices: {
+        Row: {
+          buyer_address: string | null
+          buyer_cccd: string | null
+          buyer_company: string | null
+          buyer_email: string | null
+          buyer_name: string
+          buyer_phone: string | null
+          buyer_tax_code: string | null
+          cancel_reason: string | null
+          clinic_id: number
+          cqt_code: string | null
+          created_at: string
+          id: number
+          invoice_number: string
+          invoice_series: string
+          invoice_type: string
+          issued_at: string
+          lookup_code: string
+          medical_record_id: number | null
+          notes: string | null
+          patient_id: number | null
+          payment_method: string
+          provider: string
+          provider_sync_status: string
+          seller_address: string | null
+          seller_bank_account: string | null
+          seller_bank_name: string | null
+          seller_name: string
+          seller_phone: string | null
+          seller_tax_code: string | null
+          status: string
+          subtotal: number
+          total_amount: number
+          updated_at: string
+          user_id: string
+          vat_amount: number
+        }
+        Insert: {
+          buyer_address?: string | null
+          buyer_cccd?: string | null
+          buyer_company?: string | null
+          buyer_email?: string | null
+          buyer_name: string
+          buyer_phone?: string | null
+          buyer_tax_code?: string | null
+          cancel_reason?: string | null
+          clinic_id?: number
+          cqt_code?: string | null
+          created_at?: string
+          id?: never
+          invoice_number: string
+          invoice_series: string
+          invoice_type?: string
+          issued_at?: string
+          lookup_code: string
+          medical_record_id?: number | null
+          notes?: string | null
+          patient_id?: number | null
+          payment_method?: string
+          provider?: string
+          provider_sync_status?: string
+          seller_address?: string | null
+          seller_bank_account?: string | null
+          seller_bank_name?: string | null
+          seller_name: string
+          seller_phone?: string | null
+          seller_tax_code?: string | null
+          status?: string
+          subtotal?: number
+          total_amount?: number
+          updated_at?: string
+          user_id?: string
+          vat_amount?: number
+        }
+        Update: {
+          buyer_address?: string | null
+          buyer_cccd?: string | null
+          buyer_company?: string | null
+          buyer_email?: string | null
+          buyer_name?: string
+          buyer_phone?: string | null
+          buyer_tax_code?: string | null
+          cancel_reason?: string | null
+          clinic_id?: number
+          cqt_code?: string | null
+          created_at?: string
+          id?: never
+          invoice_number?: string
+          invoice_series?: string
+          invoice_type?: string
+          issued_at?: string
+          lookup_code?: string
+          medical_record_id?: number | null
+          notes?: string | null
+          patient_id?: number | null
+          payment_method?: string
+          provider?: string
+          provider_sync_status?: string
+          seller_address?: string | null
+          seller_bank_account?: string | null
+          seller_bank_name?: string | null
+          seller_name?: string
+          seller_phone?: string | null
+          seller_tax_code?: string | null
+          status?: string
+          subtotal?: number
+          total_amount?: number
+          updated_at?: string
+          user_id?: string
+          vat_amount?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'invoices_patient_id_fkey'
+            columns: ['patient_id']
+            isOneToOne: false
+            referencedRelation: 'patients'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'invoices_medical_record_id_fkey'
+            columns: ['medical_record_id']
+            isOneToOne: false
+            referencedRelation: 'medical_records'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      invoice_items: {
+        Row: {
+          amount_before_tax: number
+          clinic_id: number
+          created_at: string
+          id: number
+          invoice_id: number
+          item_code: string | null
+          item_name: string
+          line_no: number
+          line_total: number
+          quantity: number
+          unit: string
+          unit_price: number
+          user_id: string
+          vat_amount: number
+          vat_rate: string
+        }
+        Insert: {
+          amount_before_tax?: number
+          clinic_id?: number
+          created_at?: string
+          id?: never
+          invoice_id: number
+          item_code?: string | null
+          item_name: string
+          line_no?: number
+          line_total?: number
+          quantity?: number
+          unit?: string
+          unit_price?: number
+          user_id?: string
+          vat_amount?: number
+          vat_rate?: string
+        }
+        Update: {
+          amount_before_tax?: number
+          clinic_id?: number
+          created_at?: string
+          id?: never
+          invoice_id?: number
+          item_code?: string | null
+          item_name?: string
+          line_no?: number
+          line_total?: number
+          quantity?: number
+          unit?: string
+          unit_price?: number
+          user_id?: string
+          vat_amount?: number
+          vat_rate?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'invoice_items_invoice_id_fkey'
+            columns: ['invoice_id']
+            isOneToOne: false
+            referencedRelation: 'invoices'
+            referencedColumns: ['id']
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
+      allocate_next_invoice_number: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       create_clinic_user: {
         Args: {
           p_email: string
@@ -622,6 +894,13 @@ export type Database = {
           p_specialty?: string
         }
         Returns: Json
+      }
+      deduct_herb_stock: {
+        Args: {
+          p_herb_id: number
+          p_used_qty: number
+        }
+        Returns: number | null
       }
     }
     Enums: {
@@ -644,3 +923,6 @@ export type PrescriptionItem = Database['public']['Tables']['prescription_items'
 export type PillPrescriptionItem = Database['public']['Tables']['pill_prescription_items']['Row']
 export type RecordMedicalSupply = Database['public']['Tables']['record_medical_supplies']['Row']
 export type RecordTreatment = Database['public']['Tables']['record_treatments']['Row']
+export type ClinicInvoiceSettings = Database['public']['Tables']['clinic_invoice_settings']['Row']
+export type Invoice = Database['public']['Tables']['invoices']['Row']
+export type InvoiceItem = Database['public']['Tables']['invoice_items']['Row']

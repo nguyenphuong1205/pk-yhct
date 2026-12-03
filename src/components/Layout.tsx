@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Receipt,
   Settings,
   Users,
   X,
@@ -21,6 +22,7 @@ export type NavKey =
   | 'appointments'
   | 'records'
   | 'history'
+  | 'invoices'
   | 'herbs'
   | 'treatments'
   | 'settings'
@@ -37,6 +39,7 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'appointments', label: 'Lịch hẹn', icon: CalendarDays },
   { key: 'records', label: 'Khám & Kê đơn', icon: ClipboardList },
   { key: 'history', label: 'Hồ sơ bệnh án', icon: FileHeart },
+  { key: 'invoices', label: 'Hóa đơn điện tử', icon: Receipt },
   { key: 'herbs', label: 'Kho thuốc & Vật tư', icon: Leaf },
   { key: 'treatments', label: 'Thủ thuật YHCT', icon: Activity },
   { key: 'settings', label: 'Cài đặt phòng khám', icon: Settings },

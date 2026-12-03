@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { CheckCircle2, AlertCircle } from 'lucide-react'
+import { CheckCircle2, AlertCircle, Clock } from 'lucide-react'
 import { useAuth } from './contexts/AuthContext'
 import { AuthPage } from './pages/AuthPage'
 import { Layout } from './components/Layout'
@@ -9,6 +9,7 @@ import { PatientsPage } from './pages/PatientsPage'
 import { AppointmentsPage } from './pages/AppointmentsPage'
 import { MedicalRecordsPage } from './pages/MedicalRecordsPage'
 import { PatientHistoryPage } from './pages/PatientHistoryPage'
+import { InvoicesPage } from './pages/InvoicesPage'
 import { HerbsPage } from './pages/HerbsPage'
 import { TreatmentsPage } from './pages/TreatmentsPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -20,12 +21,13 @@ interface ToastState {
 }
 
 export default function App() {
-  const { session, loading, isPasswordRecovery } = useAuth()
+  const { session, loading, isPasswordRecovery, idleWarningSeconds, resetIdleTimer } = useAuth()
   const [activeNav, setActiveNav] = useState<NavKey>('dashboard')
   const [prefillExam, setPrefillExam] = useState<{
     patientId: number
     appointmentId?: number
   } | null>(null)
+  const [prefillInvoiceRecordId, setPrefillInvoiceRecordId] = useState<number | null>(null)
   const [toast, setToast] = useState<ToastState | null>(null)
 
   const notify = useCallback((message: string, type: 'success' | 'error' = 'success') => {
@@ -43,6 +45,15 @@ export default function App() {
 
   const clearPrefill = useCallback(() => {
     setPrefillExam(null)
+  }, [])
+
+  const handleIssueInvoice = useCallback((medicalRecordId: number) => {
+    setPrefillInvoiceRecordId(medicalRecordId)
+    setActiveNav('invoices')
+  }, [])
+
+  const clearInvoicePrefill = useCallback(() => {
+    setPrefillInvoiceRecordId(null)
   }, [])
 
   if (loading) {
@@ -87,6 +98,7 @@ export default function App() {
           <MedicalRecordsPage
             prefillExam={prefillExam}
             onClearPrefill={clearPrefill}
+            onIssueInvoice={handleIssueInvoice}
             onNotify={notify}
           />
         )}
@@ -96,10 +108,40 @@ export default function App() {
             onNotify={notify}
           />
         )}
+        {activeNav === 'invoices' && (
+          <InvoicesPage
+            prefillMedicalRecordId={prefillInvoiceRecordId}
+            onClearPrefill={clearInvoicePrefill}
+            onNavigateSettings={() => setActiveNav('settings')}
+            onNotify={notify}
+          />
+        )}
         {activeNav === 'herbs' && <HerbsPage onNotify={notify} />}
         {activeNav === 'treatments' && <TreatmentsPage onNotify={notify} />}
         {activeNav === 'settings' && <SettingsPage onNotify={notify} />}
       </Layout>
+
+      {idleWarningSeconds !== null && (
+        <div className="no-print fixed bottom-4 left-4 right-4 z-50 mx-auto max-w-md sm:left-auto sm:right-4 sm:mx-0">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 shadow-lg">
+            <div className="flex items-start gap-2.5">
+              <Clock className="mt-0.5 h-4.5 w-4.5 shrink-0 text-amber-600" />
+              <p className="text-xs leading-relaxed">
+                Phiên làm việc sẽ tự động đăng xuất sau{' '}
+                <strong className="font-bold">{idleWarningSeconds} giây</strong> do không có thao
+                tác.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={resetIdleTimer}
+              className="shrink-0 rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-800"
+            >
+              Tiếp tục
+            </button>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className="no-print fixed bottom-4 right-4 z-50 max-w-sm">

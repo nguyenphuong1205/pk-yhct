@@ -8,13 +8,14 @@ import {
   LogOut,
   Mail,
   MapPin,
+  Receipt,
   Save,
   ShieldCheck,
   User,
   UserPlus,
   Users,
 } from 'lucide-react'
-import { createEphemeralAuthClient, supabase } from '../lib/supabase'
+import { createEphemeralAuthClient, getRememberMe, supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { Modal } from '../components/Modal'
 import { PasswordChecklist } from '../components/PasswordChecklist'
@@ -24,6 +25,7 @@ import {
   translateAuthError,
   validateStrongPassword,
 } from '../lib/format'
+import { INVOICE_PROVIDERS, INVOICE_TYPES, VAT_RATES } from '../lib/invoiceUtils'
 import type { Clinic, Profile } from '../types/database'
 
 interface SettingsPageProps {
@@ -46,6 +48,28 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
   const [selectedClinicId, setSelectedClinicId] = useState('')
   const [phone, setPhone] = useState('')
   const [saving, setSaving] = useState(false)
+
+  // E-Invoice & Provider settings
+  const [invoiceSettingsId, setInvoiceSettingsId] = useState<number | null>(null)
+  const [savingInvoiceSettings, setSavingInvoiceSettings] = useState(false)
+  const [invoiceSettingsForm, setInvoiceSettingsForm] = useState({
+    seller_name: 'Phòng chẩn trị YHCT Minh Quân',
+    seller_tax_code: '',
+    seller_address: '',
+    seller_phone: '',
+    seller_email: '',
+    bank_account: '',
+    bank_name: '',
+    invoice_type: '2C',
+    invoice_series: '2C26TMQ',
+    next_invoice_number: '1',
+    default_vat_rate: 'KCT',
+    provider: 'internal',
+    provider_api_url: '',
+    provider_username: '',
+    provider_template_code: '',
+    provider_is_sandbox: true,
+  })
 
   // Clinic staff management
   const [staffList, setStaffList] = useState<Profile[]>([])
@@ -93,6 +117,32 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
         if (!active) return
         setClinics(data ?? [])
         setLoadingClinics(false)
+      })
+    supabase
+      .from('clinic_invoice_settings')
+      .select('*')
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!active || !data) return
+        setInvoiceSettingsId(data.id)
+        setInvoiceSettingsForm({
+          seller_name: data.seller_name || 'Phòng chẩn trị YHCT Minh Quân',
+          seller_tax_code: data.seller_tax_code ?? '',
+          seller_address: data.seller_address ?? '',
+          seller_phone: data.seller_phone ?? '',
+          seller_email: data.seller_email ?? '',
+          bank_account: data.bank_account ?? '',
+          bank_name: data.bank_name ?? '',
+          invoice_type: data.invoice_type || '2C',
+          invoice_series: data.invoice_series || '2C26TMQ',
+          next_invoice_number: String(data.next_invoice_number || 1),
+          default_vat_rate: data.default_vat_rate || 'KCT',
+          provider: data.provider || 'internal',
+          provider_api_url: data.provider_api_url ?? '',
+          provider_username: data.provider_username ?? '',
+          provider_template_code: data.provider_template_code ?? '',
+          provider_is_sandbox: data.provider_is_sandbox,
+        })
       })
     void loadStaff()
     return () => {
@@ -161,6 +211,60 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
       onNotify(err instanceof Error ? err.message : 'Không thể lưu cài đặt.', 'error')
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleSaveInvoiceSettings = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền cập nhật cấu hình hóa đơn điện tử.', 'error')
+      return
+    }
+    setSavingInvoiceSettings(true)
+    try {
+      const payload = {
+        seller_name: invoiceSettingsForm.seller_name.trim() || 'Phòng chẩn trị YHCT Minh Quân',
+        seller_tax_code: invoiceSettingsForm.seller_tax_code.trim() || null,
+        seller_address: invoiceSettingsForm.seller_address.trim() || null,
+        seller_phone: invoiceSettingsForm.seller_phone.trim() || null,
+        seller_email: invoiceSettingsForm.seller_email.trim() || null,
+        bank_account: invoiceSettingsForm.bank_account.trim() || null,
+        bank_name: invoiceSettingsForm.bank_name.trim() || null,
+        invoice_type: invoiceSettingsForm.invoice_type,
+        invoice_series: invoiceSettingsForm.invoice_series.trim().toUpperCase() || '2C26TMQ',
+        next_invoice_number: Math.max(1, Number(invoiceSettingsForm.next_invoice_number) || 1),
+        default_vat_rate: invoiceSettingsForm.default_vat_rate,
+        provider: invoiceSettingsForm.provider,
+        provider_api_url: invoiceSettingsForm.provider_api_url.trim() || null,
+        provider_username: invoiceSettingsForm.provider_username.trim() || null,
+        provider_template_code: invoiceSettingsForm.provider_template_code.trim() || null,
+        provider_is_sandbox: invoiceSettingsForm.provider_is_sandbox,
+      }
+
+      if (invoiceSettingsId) {
+        const { error } = await supabase
+          .from('clinic_invoice_settings')
+          .update(payload)
+          .eq('id', invoiceSettingsId)
+        if (error) throw error
+      } else {
+        const { data, error } = await supabase
+          .from('clinic_invoice_settings')
+          .insert(payload)
+          .select()
+          .single()
+        if (error) throw error
+        if (data) setInvoiceSettingsId(data.id)
+      }
+
+      onNotify('Đã lưu cấu hình Hóa đơn điện tử thành công.')
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Không thể lưu cấu hình hóa đơn điện tử.',
+        'error'
+      )
+    } finally {
+      setSavingInvoiceSettings(false)
     }
   }
 
@@ -463,6 +567,324 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
         </form>
       </section>
 
+      {/* Electronic Invoice & Provider Settings */}
+      <section className="rounded-2xl bg-white p-6 shadow-xs ring-1 ring-stone-200/80">
+        <div className="mb-5 flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
+              <Receipt className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-stone-900">
+                Cấu hình Hóa đơn điện tử &amp; Nhà cung cấp
+              </h2>
+              <p className="text-xs text-stone-500">
+                Thông tin đơn vị xuất HĐĐT (NĐ123/TT78) và khung kết nối API MISA / Viettel / VNPT
+                / EasyInvoice
+              </p>
+            </div>
+          </div>
+          {!isManager && (
+            <span className="inline-flex shrink-0 items-center rounded-full bg-stone-100 px-3 py-1 text-xs font-medium text-stone-600">
+              Chỉ Quản lý được chỉnh sửa
+            </span>
+          )}
+        </div>
+
+        <form onSubmit={handleSaveInvoiceSettings} className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-stone-700">
+                Tên đơn vị phát hành hóa đơn
+              </label>
+              <input
+                type="text"
+                disabled={!isManager}
+                value={invoiceSettingsForm.seller_name}
+                onChange={(e) =>
+                  setInvoiceSettingsForm({ ...invoiceSettingsForm, seller_name: e.target.value })
+                }
+                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600 disabled:bg-stone-50 disabled:text-stone-600"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-stone-700">
+                Mã số thuế phòng khám
+              </label>
+              <input
+                type="text"
+                disabled={!isManager}
+                value={invoiceSettingsForm.seller_tax_code}
+                onChange={(e) =>
+                  setInvoiceSettingsForm({
+                    ...invoiceSettingsForm,
+                    seller_tax_code: e.target.value,
+                  })
+                }
+                placeholder="VD: 0101234567"
+                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 font-mono text-sm outline-none focus:border-emerald-600 disabled:bg-stone-50 disabled:text-stone-600"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-stone-700">
+                Địa chỉ trên hóa đơn
+              </label>
+              <input
+                type="text"
+                disabled={!isManager}
+                value={invoiceSettingsForm.seller_address}
+                onChange={(e) =>
+                  setInvoiceSettingsForm({ ...invoiceSettingsForm, seller_address: e.target.value })
+                }
+                placeholder="Số nhà, đường, phường/xã, quận/huyện, tỉnh/thành phố"
+                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600 disabled:bg-stone-50 disabled:text-stone-600"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-stone-700">
+                Điện thoại đơn vị
+              </label>
+              <input
+                type="tel"
+                disabled={!isManager}
+                value={invoiceSettingsForm.seller_phone}
+                onChange={(e) =>
+                  setInvoiceSettingsForm({ ...invoiceSettingsForm, seller_phone: e.target.value })
+                }
+                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600 disabled:bg-stone-50 disabled:text-stone-600"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-stone-700">
+                Số tài khoản ngân hàng
+              </label>
+              <input
+                type="text"
+                disabled={!isManager}
+                value={invoiceSettingsForm.bank_account}
+                onChange={(e) =>
+                  setInvoiceSettingsForm({ ...invoiceSettingsForm, bank_account: e.target.value })
+                }
+                placeholder="VD: 1903xxxxxxxx"
+                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 font-mono text-sm outline-none focus:border-emerald-600 disabled:bg-stone-50 disabled:text-stone-600"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-stone-700">Tên ngân hàng</label>
+              <input
+                type="text"
+                disabled={!isManager}
+                value={invoiceSettingsForm.bank_name}
+                onChange={(e) =>
+                  setInvoiceSettingsForm({ ...invoiceSettingsForm, bank_name: e.target.value })
+                }
+                placeholder="VD: Vietcombank - CN Hà Nội"
+                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600 disabled:bg-stone-50 disabled:text-stone-600"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-stone-700">
+                Loại hóa đơn mặc định
+              </label>
+              <select
+                disabled={!isManager}
+                value={invoiceSettingsForm.invoice_type}
+                onChange={(e) => {
+                  const nextType = e.target.value
+                  const curSeries = invoiceSettingsForm.invoice_series
+                  const nextSeries =
+                    curSeries.startsWith('1C') && nextType === '2C'
+                      ? `2C${curSeries.slice(2)}`
+                      : curSeries.startsWith('2C') && nextType === '1C'
+                        ? `1C${curSeries.slice(2)}`
+                        : curSeries
+                  setInvoiceSettingsForm({
+                    ...invoiceSettingsForm,
+                    invoice_type: nextType,
+                    invoice_series: nextSeries,
+                  })
+                }}
+                className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-600 disabled:bg-stone-50 disabled:text-stone-600"
+              >
+                {INVOICE_TYPES.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-stone-700">
+                Ký hiệu hóa đơn
+              </label>
+              <input
+                type="text"
+                disabled={!isManager}
+                value={invoiceSettingsForm.invoice_series}
+                onChange={(e) =>
+                  setInvoiceSettingsForm({
+                    ...invoiceSettingsForm,
+                    invoice_series: e.target.value.toUpperCase(),
+                  })
+                }
+                placeholder="2C26TMQ"
+                className="w-full rounded-xl border border-stone-200 px-3 py-2 font-mono text-sm uppercase outline-none focus:border-emerald-600 disabled:bg-stone-50 disabled:text-stone-600"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-stone-700">Số HĐ kế tiếp</label>
+              <input
+                type="number"
+                min="1"
+                disabled={!isManager}
+                value={invoiceSettingsForm.next_invoice_number}
+                onChange={(e) =>
+                  setInvoiceSettingsForm({
+                    ...invoiceSettingsForm,
+                    next_invoice_number: e.target.value,
+                  })
+                }
+                className="w-full rounded-xl border border-stone-200 px-3 py-2 font-mono text-sm outline-none focus:border-emerald-600 disabled:bg-stone-50 disabled:text-stone-600"
+              />
+            </div>
+          </div>
+
+          {/* Provider Integration Frame */}
+          <div className="space-y-3 rounded-xl border border-stone-200/80 bg-stone-50/70 p-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-stone-700">
+                  Nhà cung cấp Hóa đơn điện tử
+                </label>
+                <select
+                  disabled={!isManager}
+                  value={invoiceSettingsForm.provider}
+                  onChange={(e) =>
+                    setInvoiceSettingsForm({ ...invoiceSettingsForm, provider: e.target.value })
+                  }
+                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-600 disabled:bg-stone-50 disabled:text-stone-600"
+                >
+                  {INVOICE_PROVIDERS.map((p) => (
+                    <option key={p.value} value={p.value}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-stone-700">
+                  Thuế suất mặc định (cho mẫu 1C)
+                </label>
+                <select
+                  disabled={!isManager}
+                  value={invoiceSettingsForm.default_vat_rate}
+                  onChange={(e) =>
+                    setInvoiceSettingsForm({
+                      ...invoiceSettingsForm,
+                      default_vat_rate: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-600 disabled:bg-stone-50 disabled:text-stone-600"
+                >
+                  {VAT_RATES.map((v) => (
+                    <option key={v.value} value={v.value}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {invoiceSettingsForm.provider !== 'internal' && (
+              <div className="space-y-3 border-t border-stone-200/80 pt-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs font-medium text-stone-700">
+                      API Endpoint nhà cung cấp
+                    </label>
+                    <input
+                      type="url"
+                      disabled={!isManager}
+                      value={invoiceSettingsForm.provider_api_url}
+                      onChange={(e) =>
+                        setInvoiceSettingsForm({
+                          ...invoiceSettingsForm,
+                          provider_api_url: e.target.value,
+                        })
+                      }
+                      placeholder="https://api.meinvoice.vn/..."
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 font-mono text-xs outline-none focus:border-emerald-600 disabled:bg-stone-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-stone-700">
+                      Tài khoản / App ID
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!isManager}
+                      value={invoiceSettingsForm.provider_username}
+                      onChange={(e) =>
+                        setInvoiceSettingsForm({
+                          ...invoiceSettingsForm,
+                          provider_username: e.target.value,
+                        })
+                      }
+                      placeholder="Username / AppID"
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600 disabled:bg-stone-50"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600">
+                  <label className="inline-flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      disabled={!isManager}
+                      checked={invoiceSettingsForm.provider_is_sandbox}
+                      onChange={(e) =>
+                        setInvoiceSettingsForm({
+                          ...invoiceSettingsForm,
+                          provider_is_sandbox: e.target.checked,
+                        })
+                      }
+                      className="h-4 w-4 rounded border-stone-300 text-emerald-700 focus:ring-emerald-600"
+                    />
+                    <span>Chạy ở chế độ thử nghiệm (Sandbox)</span>
+                  </label>
+                  <span className="text-[11px] text-stone-500">
+                    * Secret/Password API sẽ lưu bảo mật trong Supabase Edge Function Secrets khi
+                    kích hoạt đồng bộ CQT.
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {isManager && (
+            <div>
+              <button
+                type="submit"
+                disabled={savingInvoiceSettings}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+              >
+                <Save className="h-4 w-4" />
+                {savingInvoiceSettings ? 'Đang lưu...' : 'Lưu cấu hình hóa đơn'}
+              </button>
+            </div>
+          )}
+        </form>
+      </section>
+
       {/* Clinic User Management */}
       <section className="rounded-2xl bg-white p-6 shadow-xs ring-1 ring-stone-200/80">
         <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
@@ -574,6 +996,13 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-stone-50 px-4 py-3">
             <span className="text-stone-500">Email đăng nhập</span>
             <span className="font-semibold text-stone-900">{user?.email}</span>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-stone-50 px-4 py-3">
+            <span className="text-stone-500">Chế độ phiên đăng nhập</span>
+            <span className="font-semibold text-stone-900">
+              {getRememberMe() ? 'Đang ghi nhớ đăng nhập' : 'Chỉ lưu trong phiên trình duyệt này'} •
+              Tự đăng xuất sau 30 phút không thao tác
+            </span>
           </div>
           <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200/70 bg-emerald-50/60 px-4 py-3 text-xs text-emerald-900">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />

@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import {
   ArrowLeft,
   CheckCircle2,
+  Clock,
   Eye,
   EyeOff,
   KeyRound,
@@ -12,7 +13,13 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react'
-import { supabase } from '../lib/supabase'
+import {
+  getRememberMe,
+  getRememberedEmail,
+  setRememberMe,
+  setRememberedEmail,
+  supabase,
+} from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { PasswordChecklist } from '../components/PasswordChecklist'
 import { translateAuthError, validateStrongPassword } from '../lib/format'
@@ -29,6 +36,8 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
     user,
     isPasswordRecovery,
     authUrlError,
+    idleLogoutNotice,
+    clearIdleLogoutNotice,
     clearPasswordRecovery,
     clearAuthUrlError,
     signOut,
@@ -37,7 +46,8 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
   const [mode, setMode] = useState<AuthMode>(() =>
     isPasswordRecovery ? 'update-password' : authUrlError ? 'reset' : 'login'
   )
-  const [email, setEmail] = useState('')
+  const [email, setEmail] = useState(() => getRememberedEmail())
+  const [rememberMe, setRememberMeState] = useState(() => getRememberMe())
   const [password, setPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmNewPassword, setConfirmNewPassword] = useState('')
@@ -197,6 +207,9 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
 
     // Login
     setSubmitting(true)
+    clearIdleLogoutNotice()
+    setRememberMe(rememberMe)
+    setRememberedEmail(rememberMe ? email.trim() : null)
     try {
       const { error: signInErr } = await supabase.auth.signInWithPassword({
         email: email.trim(),
@@ -216,6 +229,134 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
       <div className="relative hidden w-[46%] flex-col justify-between overflow-hidden bg-gradient-to-br from-emerald-950 via-emerald-900 to-teal-900 p-12 text-white lg:flex">
         <div className="pointer-events-none absolute -right-24 -top-24 h-96 w-96 rounded-full bg-emerald-400/10 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-24 -left-24 h-96 w-96 rounded-full bg-amber-300/10 blur-3xl" />
+
+        {/* Subtle Watermark Lotus Emblem */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 400 400"
+          fill="none"
+          className="pointer-events-none absolute -bottom-16 -right-14 h-[460px] w-[460px] select-none text-emerald-100 xl:h-[520px] xl:w-[520px]"
+        >
+          {/* Decorative Halo Rings */}
+          <circle
+            cx="200"
+            cy="205"
+            r="176"
+            stroke="currentColor"
+            strokeWidth="1"
+            strokeOpacity="0.1"
+          />
+          <circle
+            cx="200"
+            cy="205"
+            r="158"
+            stroke="currentColor"
+            strokeWidth="1"
+            strokeDasharray="4 8"
+            strokeOpacity="0.12"
+          />
+
+          {/* Outer Petals (±76°) */}
+          <path
+            d="M200 120 C226 160 232 222 200 268 C168 222 174 160 200 120 Z"
+            transform="rotate(-74 200 268)"
+            fill="currentColor"
+            fillOpacity="0.04"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeOpacity="0.16"
+          />
+          <path
+            d="M200 120 C226 160 232 222 200 268 C168 222 174 160 200 120 Z"
+            transform="rotate(74 200 268)"
+            fill="currentColor"
+            fillOpacity="0.04"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeOpacity="0.16"
+          />
+
+          {/* Middle Petals (±48°) */}
+          <path
+            d="M200 94 C232 144 238 214 200 268 C162 214 168 144 200 94 Z"
+            transform="rotate(-48 200 268)"
+            fill="currentColor"
+            fillOpacity="0.06"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeOpacity="0.18"
+          />
+          <path
+            d="M200 94 C232 144 238 214 200 268 C162 214 168 144 200 94 Z"
+            transform="rotate(48 200 268)"
+            fill="currentColor"
+            fillOpacity="0.06"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeOpacity="0.18"
+          />
+
+          {/* Inner Petals (±24°) */}
+          <path
+            d="M200 80 C234 134 240 210 200 268 C160 210 166 134 200 80 Z"
+            transform="rotate(-24 200 268)"
+            fill="currentColor"
+            fillOpacity="0.07"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeOpacity="0.2"
+          />
+          <path
+            d="M200 80 C234 134 240 210 200 268 C160 210 166 134 200 80 Z"
+            transform="rotate(24 200 268)"
+            fill="currentColor"
+            fillOpacity="0.07"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeOpacity="0.2"
+          />
+
+          {/* Center Main Petal */}
+          <path
+            d="M200 66 C238 126 244 206 200 268 C156 206 162 126 200 66 Z"
+            fill="currentColor"
+            fillOpacity="0.09"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeOpacity="0.24"
+          />
+          {/* Subtle Center Vein */}
+          <path
+            d="M200 96 L200 256"
+            stroke="currentColor"
+            strokeWidth="1.1"
+            strokeOpacity="0.15"
+            strokeLinecap="round"
+          />
+
+          {/* Lotus Base & Gentle Water Ripples */}
+          <path
+            d="M126 278 Q200 302 274 278"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeOpacity="0.2"
+            strokeLinecap="round"
+          />
+          <path
+            d="M104 298 Q200 320 296 298"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeOpacity="0.14"
+            strokeLinecap="round"
+          />
+          <path
+            d="M142 318 Q200 332 258 318"
+            stroke="currentColor"
+            strokeWidth="1.1"
+            strokeOpacity="0.11"
+            strokeLinecap="round"
+          />
+        </svg>
 
         <div className="relative flex items-center gap-3.5">
           <img
@@ -304,6 +445,13 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
                     : 'Nhập mật khẩu mới cho tài khoản của bạn.')}
               </p>
             </div>
+
+            {mode === 'login' && idleLogoutNotice && !error && (
+              <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <span>{idleLogoutNotice}</span>
+              </div>
+            )}
 
             {error && (
               <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
@@ -460,6 +608,19 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
                             <Eye className="h-4 w-4" />
                           )}
                         </button>
+                      </div>
+
+                      <div className="mt-3 flex items-center justify-between gap-2">
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-stone-600 select-none">
+                          <input
+                            type="checkbox"
+                            checked={rememberMe}
+                            onChange={(e) => setRememberMeState(e.target.checked)}
+                            className="h-4 w-4 rounded border-stone-300 text-emerald-700 focus:ring-emerald-600"
+                          />
+                          <span>Ghi nhớ đăng nhập</span>
+                        </label>
+
                       </div>
                     </div>
                   )}

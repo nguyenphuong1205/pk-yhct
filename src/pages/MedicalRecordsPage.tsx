@@ -7,6 +7,7 @@ import {
   Eye,
   Plus,
   Printer,
+  Receipt,
   Search,
   Trash2,
   X,
@@ -72,12 +73,14 @@ interface SupplyDraftRow {
 interface MedicalRecordsPageProps {
   prefillExam: { patientId: number; appointmentId?: number } | null
   onClearPrefill: () => void
+  onIssueInvoice?: (medicalRecordId: number) => void
   onNotify: (message: string, type?: 'success' | 'error') => void
 }
 
 export function MedicalRecordsPage({
   prefillExam,
   onClearPrefill,
+  onIssueInvoice,
   onNotify,
 }: MedicalRecordsPageProps) {
   const { user, profile, clinic, isManager } = useAuth()
@@ -627,11 +630,13 @@ export function MedicalRecordsPage({
         if (!editingRecord && form.deduct_stock) {
           for (const row of validHerbs) {
             if (!row.herb_id) continue
-            const herb = herbs.find((h) => String(h.id) === row.herb_id)
-            if (!herb) continue
             const usedQty = Number(row.dosage_grams) * dosageDaysNum
-            const nextStock = Math.max(0, Number(herb.stock_quantity) - usedQty)
-            await supabase.from('herbs').update({ stock_quantity: nextStock }).eq('id', herb.id)
+            if (usedQty > 0) {
+              await supabase.rpc('deduct_herb_stock', {
+                p_herb_id: Number(row.herb_id),
+                p_used_qty: usedQty,
+              })
+            }
           }
         }
       }
@@ -656,11 +661,13 @@ export function MedicalRecordsPage({
         if (!editingRecord && form.deduct_stock) {
           for (const row of validPills) {
             if (!row.herb_id) continue
-            const med = finishedMedicines.find((m) => String(m.id) === row.herb_id)
-            if (!med) continue
             const usedQty = Math.max(0, parseFloat(row.quantity) || 0)
-            const nextStock = Math.max(0, Number(med.stock_quantity) - usedQty)
-            await supabase.from('herbs').update({ stock_quantity: nextStock }).eq('id', med.id)
+            if (usedQty > 0) {
+              await supabase.rpc('deduct_herb_stock', {
+                p_herb_id: Number(row.herb_id),
+                p_used_qty: usedQty,
+              })
+            }
           }
         }
       }
@@ -686,11 +693,13 @@ export function MedicalRecordsPage({
         if (!editingRecord && form.deduct_stock) {
           for (const row of validSupplies) {
             if (!row.herb_id) continue
-            const sup = medicalSupplies.find((s) => String(s.id) === row.herb_id)
-            if (!sup) continue
             const usedQty = Math.max(0, Number(row.quantity) || 0)
-            const nextStock = Math.max(0, Number(sup.stock_quantity) - usedQty)
-            await supabase.from('herbs').update({ stock_quantity: nextStock }).eq('id', sup.id)
+            if (usedQty > 0) {
+              await supabase.rpc('deduct_herb_stock', {
+                p_herb_id: Number(row.herb_id),
+                p_used_qty: usedQty,
+              })
+            }
           }
         }
       }
@@ -886,6 +895,16 @@ export function MedicalRecordsPage({
                       <Printer className="h-3.5 w-3.5" />
                       In đơn
                     </button>
+                    {onIssueInvoice && (
+                      <button
+                        type="button"
+                        onClick={() => onIssueInvoice(rec.id)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-800 transition hover:bg-sky-100"
+                      >
+                        <Receipt className="h-3.5 w-3.5" />
+                        Xuất HĐĐT
+                      </button>
+                    )}
                     {isManager && (
                       <button
                         type="button"

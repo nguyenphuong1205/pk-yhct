@@ -96,12 +96,20 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
   }
 
   const openCreate = () => {
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền thêm kho thuốc & vật tư.', 'error')
+      return
+    }
     setEditing(null)
     setForm(createEmptyForm(activeTab))
     setModalOpen(true)
   }
 
   const openEdit = (item: Herb) => {
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền chỉnh sửa kho thuốc & vật tư.', 'error')
+      return
+    }
     const invType: InventoryType =
       item.inventory_type === 'thanh_pham'
         ? 'thanh_pham'
@@ -128,6 +136,10 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
   const handleSave = async (e: FormEvent) => {
     e.preventDefault()
     if (!user) return
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền thêm/sửa kho thuốc & vật tư.', 'error')
+      return
+    }
     setSaving(true)
 
     const payload = {
@@ -173,6 +185,10 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
   const handleRestock = async (e: FormEvent) => {
     e.preventDefault()
     if (!restockItem) return
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền nhập kho.', 'error')
+      return
+    }
     const delta = Number(restockDelta)
     if (Number.isNaN(delta) || delta <= 0) {
       onNotify('Vui lòng nhập số lượng nhập kho lớn hơn 0.', 'error')
@@ -440,14 +456,20 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
             Sắp hết
           </button>
 
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
-          >
-            <Plus className="h-4 w-4" />
-            {addButtonLabel}
-          </button>
+          {isManager ? (
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+            >
+              <Plus className="h-4 w-4" />
+              {addButtonLabel}
+            </button>
+          ) : (
+            <span className="inline-flex items-center rounded-full bg-stone-100 px-3 py-1.5 text-xs font-medium text-stone-600">
+              Chỉ xem • Quản lý cập nhật kho
+            </span>
+          )}
         </div>
       </div>
 
@@ -509,7 +531,7 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
                     </th>
                     <th className="px-4 py-3.5 text-right">Tồn kho</th>
                     <th className="px-4 py-3.5 text-right">Đơn giá</th>
-                    <th className="px-5 py-3.5 text-right">Thao tác</th>
+                    {isManager && <th className="px-5 py-3.5 text-right">Thao tác</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100">
@@ -579,28 +601,30 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
                           </p>
                           <p className="text-[11px] text-stone-400">/ {item.unit}</p>
                         </td>
-                        <td className="whitespace-nowrap px-5 py-3.5">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRestockItem(item)
-                                setRestockDelta(item.inventory_type === 'thuoc_thang' ? '500' : '10')
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
-                            >
-                              <PackagePlus className="h-3.5 w-3.5" />
-                              Nhập kho
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openEdit(item)}
-                              title="Chỉnh sửa"
-                              className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
-                            >
-                              <Edit2 className="h-4 w-4" />
-                            </button>
-                            {isManager && (
+                        {isManager && (
+                          <td className="whitespace-nowrap px-5 py-3.5">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRestockItem(item)
+                                  setRestockDelta(
+                                    item.inventory_type === 'thuoc_thang' ? '500' : '10'
+                                  )
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
+                              >
+                                <PackagePlus className="h-3.5 w-3.5" />
+                                Nhập kho
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEdit(item)}
+                                title="Chỉnh sửa"
+                                className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+                              >
+                                <Edit2 className="h-4 w-4" />
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => handleDelete(item)}
@@ -609,9 +633,9 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
                               >
                                 <Trash2 className="h-4 w-4" />
                               </button>
-                            )}
-                          </div>
-                        </td>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     )
                   })}
@@ -681,26 +705,26 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRestockItem(item)
-                            setRestockDelta(item.inventory_type === 'thuoc_thang' ? '500' : '10')
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
-                        >
-                          <PackagePlus className="h-3.5 w-3.5" />
-                          Nhập kho
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openEdit(item)}
-                          className="rounded-lg border border-stone-200 p-1.5 text-stone-500 hover:bg-stone-50 hover:text-stone-900"
-                        >
-                          <Edit2 className="h-4 w-4" />
-                        </button>
-                        {isManager && (
+                      {isManager && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRestockItem(item)
+                              setRestockDelta(item.inventory_type === 'thuoc_thang' ? '500' : '10')
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                          >
+                            <PackagePlus className="h-3.5 w-3.5" />
+                            Nhập kho
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEdit(item)}
+                            className="rounded-lg border border-stone-200 p-1.5 text-stone-500 hover:bg-stone-50 hover:text-stone-900"
+                          >
+                            <Edit2 className="h-4 w-4" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleDelete(item)}
@@ -708,8 +732,8 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )
