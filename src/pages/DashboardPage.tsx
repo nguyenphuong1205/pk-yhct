@@ -42,7 +42,7 @@ export function DashboardPage({
   onStartExamFromAppointment,
   onNotify,
 }: DashboardPageProps) {
-  const { user, profile } = useAuth()
+  const { user, profile, isManager } = useAuth()
   const [loading, setLoading] = useState(true)
   const [seeding, setSeeding] = useState(false)
   const [counts, setCounts] = useState({
@@ -124,7 +124,7 @@ export function DashboardPage({
   }, [loadDashboard])
 
   const handleSeedData = async () => {
-    if (!user) return
+    if (!user || !isManager) return
     setSeeding(true)
     try {
       await seedSampleClinicData(user.id)
@@ -189,7 +189,7 @@ export function DashboardPage({
       </div>
 
       {/* Empty Clinic Sample Seed Prompt */}
-      {isEmptyClinic && (
+      {isEmptyClinic && isManager && (
         <div className="flex flex-col items-start justify-between gap-4 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-5 sm:flex-row sm:items-center">
           <div className="flex items-start gap-3.5">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-700 text-white">

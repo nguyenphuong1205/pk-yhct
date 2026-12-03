@@ -45,7 +45,7 @@ const emptyForm = (nextCode: string): PatientFormState => ({
 })
 
 export function PatientsPage({ onNotify }: PatientsPageProps) {
-  const { user } = useAuth()
+  const { user, isManager } = useAuth()
   const [patients, setPatients] = useState<Patient[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -167,6 +167,10 @@ export function PatientsPage({ onNotify }: PatientsPageProps) {
   }
 
   const handleDelete = async (patient: Patient) => {
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền xóa dữ liệu.', 'error')
+      return
+    }
     const confirmed = window.confirm(
       `Bạn có chắc muốn xóa bệnh nhân "${patient.full_name}" (${patient.patient_code})? Toàn bộ lịch hẹn và phiếu khám liên quan cũng sẽ bị xóa.`
     )
@@ -326,14 +330,16 @@ export function PatientsPage({ onNotify }: PatientsPageProps) {
                           >
                             <Edit2 className="h-4 w-4" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(p)}
-                            title="Xóa"
-                            className="rounded-lg p-1.5 text-stone-500 hover:bg-rose-50 hover:text-rose-600"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                          {isManager && (
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(p)}
+                              title="Xóa"
+                              className="rounded-lg p-1.5 text-stone-500 hover:bg-rose-50 hover:text-rose-600"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -376,13 +382,15 @@ export function PatientsPage({ onNotify }: PatientsPageProps) {
                       >
                         <Edit2 className="h-4 w-4" />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(p)}
-                        className="rounded-lg p-2 text-rose-500 hover:bg-rose-50"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      {isManager && (
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(p)}
+                          className="rounded-lg p-2 text-rose-500 hover:bg-rose-50"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
                   {(p.phone || p.address) && (

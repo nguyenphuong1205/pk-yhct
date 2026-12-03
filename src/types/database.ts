@@ -612,7 +612,17 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      create_clinic_user: {
+        Args: {
+          p_email: string
+          p_full_name: string
+          p_password: string
+          p_phone?: string | null
+          p_role?: string
+          p_specialty?: string
+        }
+        Returns: Json
+      }
     }
     Enums: {
       [_ in never]: never

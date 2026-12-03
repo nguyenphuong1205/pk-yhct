@@ -68,7 +68,10 @@ export function translateAuthError(message: string): string {
     return 'Email này đã được đăng ký. Hãy chuyển sang tab Đăng nhập.'
   }
   if (lower.includes('password should be at least')) {
-    return 'Mật khẩu phải có ít nhất 6 ký tự.'
+    return 'Mật khẩu phải có ít nhất 8 ký tự.'
+  }
+  if (lower.includes('password is known to be weak') || lower.includes('easy to guess')) {
+    return 'Mật khẩu quá yếu hoặc dễ đoán. Vui lòng chọn mật khẩu mạnh hơn.'
   }
   if (lower.includes('invalid email') || lower.includes('unable to validate email')) {
     return 'Địa chỉ email không hợp lệ.'
@@ -159,3 +162,42 @@ export const APPOINTMENT_STATUSES = [
 export const STAFF_ROLES = ['Bác sĩ', 'Y sĩ', 'Quản lý'] as const
 
 export const PAYMENT_METHODS = ['Tiền mặt', 'Chuyển khoản'] as const
+
+export interface PasswordRequirement {
+  key: string
+  label: string
+  passed: boolean
+}
+
+export function getPasswordRequirements(password: string): PasswordRequirement[] {
+  return [
+    { key: 'length', label: 'Ít nhất 8 ký tự', passed: password.length >= 8 },
+    { key: 'upper', label: 'Ít nhất 1 chữ hoa (A-Z)', passed: /[A-Z]/.test(password) },
+    { key: 'lower', label: 'Ít nhất 1 chữ thường (a-z)', passed: /[a-z]/.test(password) },
+    { key: 'digit', label: 'Ít nhất 1 chữ số (0-9)', passed: /[0-9]/.test(password) },
+    {
+      key: 'special',
+      label: 'Ít nhất 1 ký tự đặc biệt (!@#$%^&*...)',
+      passed: /[^A-Za-z0-9\s]/.test(password),
+    },
+  ]
+}
+
+export function validateStrongPassword(password: string): string | null {
+  if (password.length < 8) {
+    return 'Mật khẩu phải có ít nhất 8 ký tự.'
+  }
+  if (!/[A-Z]/.test(password)) {
+    return 'Mật khẩu phải chứa ít nhất 1 chữ cái viết hoa (A-Z).'
+  }
+  if (!/[a-z]/.test(password)) {
+    return 'Mật khẩu phải chứa ít nhất 1 chữ cái viết thường (a-z).'
+  }
+  if (!/[0-9]/.test(password)) {
+    return 'Mật khẩu phải chứa ít nhất 1 chữ số (0-9).'
+  }
+  if (!/[^A-Za-z0-9\s]/.test(password)) {
+    return 'Mật khẩu phải chứa ít nhất 1 ký tự đặc biệt (VD: !@#$%^&*).'
+  }
+  return null
+}

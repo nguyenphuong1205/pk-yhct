@@ -80,7 +80,7 @@ export function MedicalRecordsPage({
   onClearPrefill,
   onNotify,
 }: MedicalRecordsPageProps) {
-  const { user, profile, clinic } = useAuth()
+  const { user, profile, clinic, isManager } = useAuth()
   const [records, setRecords] = useState<RecordWithRelations[]>([])
   const [patients, setPatients] = useState<Patient[]>([])
   const [herbs, setHerbs] = useState<Herb[]>([])
@@ -733,6 +733,10 @@ export function MedicalRecordsPage({
   }
 
   const handleDelete = async (rec: RecordWithRelations) => {
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền xóa dữ liệu.', 'error')
+      return
+    }
     if (!window.confirm('Bạn có chắc muốn xóa phiếu khám & đơn thuốc này?')) return
     const { error } = await supabase.from('medical_records').delete().eq('id', rec.id)
     if (error) {
@@ -882,14 +886,16 @@ export function MedicalRecordsPage({
                       <Printer className="h-3.5 w-3.5" />
                       In đơn
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(rec)}
-                      aria-label="Xóa phiếu khám"
-                      className="rounded-xl border border-stone-200 p-1.5 text-stone-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    {isManager && (
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(rec)}
+                        aria-label="Xóa phiếu khám"
+                        className="rounded-xl border border-stone-200 p-1.5 text-stone-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

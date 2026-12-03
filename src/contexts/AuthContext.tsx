@@ -10,6 +10,7 @@ interface AuthContextValue {
   user: User | null
   profile: Profile | null
   clinic: Clinic | null
+  isManager: boolean
   loading: boolean
   isPasswordRecovery: boolean
   authUrlError: string | null
@@ -81,45 +82,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return
       }
 
-      const fallbackName =
-        (typeof user.user_metadata?.full_name === 'string' && user.user_metadata.full_name) ||
-        user.email?.split('@')[0] ||
-        'Bác sĩ YHCT'
-      const fallbackClinic =
-        (typeof user.user_metadata?.clinic_name === 'string' && user.user_metadata.clinic_name) ||
-        'Phòng chẩn trị YHCT Minh Quân'
-
-      const rawClinicId = user.user_metadata?.clinic_id
-      const parsedClinicId =
-        typeof rawClinicId === 'number'
-          ? rawClinicId
-          : typeof rawClinicId === 'string' && /^\d+$/.test(rawClinicId)
-            ? Number(rawClinicId)
-            : null
-
-      const rawRole = user.user_metadata?.role
-      const validRole =
-        rawRole === 'Bác sĩ' || rawRole === 'Y sĩ' || rawRole === 'Quản lý' ? rawRole : 'Bác sĩ'
-
-      const { data: created } = await supabase
-        .from('profiles')
-        .upsert(
-          {
-            id: user.id,
-            full_name: fallbackName,
-            role: validRole,
-            clinic_id: parsedClinicId,
-            clinic_name: fallbackClinic,
-          },
-          { onConflict: 'id' }
-        )
-        .select()
-        .single()
-
-      if (created) {
-        setProfile(created)
-        await loadClinic(created.clinic_id)
-      }
+      setProfile(null)
+      setClinic(null)
     },
     [loadClinic]
   )
@@ -196,6 +160,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user: session?.user ?? null,
         profile,
         clinic,
+        isManager: profile?.role === 'Quản lý',
         loading,
         isPasswordRecovery,
         authUrlError,

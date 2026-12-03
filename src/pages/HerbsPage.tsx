@@ -55,7 +55,7 @@ const createEmptyForm = (type: InventoryType) => ({
 })
 
 export function HerbsPage({ onNotify }: HerbsPageProps) {
-  const { user } = useAuth()
+  const { user, isManager } = useAuth()
   const [items, setItems] = useState<Herb[]>([])
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState<InventoryType>('thuoc_thang')
@@ -193,6 +193,10 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
   }
 
   const handleDelete = async (item: Herb) => {
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền xóa dữ liệu.', 'error')
+      return
+    }
     if (!window.confirm(`Xóa "${item.name}" khỏi kho?`)) return
     const { error } = await supabase.from('herbs').delete().eq('id', item.id)
     if (error) {
@@ -447,53 +451,186 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
         </div>
       </div>
 
-      {/* Items Grid */}
-      {loading ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {[1, 2, 3, 4, 5, 6].map((i) => (
-            <div key={i} className="h-40 animate-pulse rounded-2xl bg-white ring-1 ring-stone-200/80" />
-          ))}
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl bg-white px-4 py-14 text-center ring-1 ring-stone-200/80">
-          {activeTab === 'thuoc_thang' ? (
-            <Leaf className="mb-3 h-10 w-10 text-stone-300" />
-          ) : activeTab === 'thanh_pham' ? (
-            <Package className="mb-3 h-10 w-10 text-stone-300" />
-          ) : (
-            <Syringe className="mb-3 h-10 w-10 text-stone-300" />
-          )}
-          <p className="text-sm font-semibold text-stone-800">
-            {activeTab === 'thuoc_thang'
-              ? 'Kho các vị thuốc thang chưa có dữ liệu phù hợp'
-              : activeTab === 'thanh_pham'
-                ? 'Kho thuốc thành phẩm chưa có dữ liệu phù hợp'
-                : 'Kho vật tư y tế chưa có dữ liệu phù hợp'}
-          </p>
-          <p className="mt-1 text-xs text-stone-500">
-            {activeTab === 'thuoc_thang'
-              ? 'Thêm các vị thuốc Đông y (Đương quy, Hoàng kỳ, Cam thảo...) để sử dụng khi kê đơn thuốc thang.'
-              : activeTab === 'thanh_pham'
-                ? 'Thêm thuốc viên hoàn, viên nang, cao lỏng, thuốc xoa bóp... để sử dụng khi kê đơn thuốc thành phẩm.'
-                : 'Thêm kim châm cứu dùng 1 lần, điếu ngải, bông cồn, chỉ catgut, găng tay y tế... để theo dõi tồn kho.'}
-          </p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {filtered.map((item) => {
-            const isLow = item.stock_quantity <= item.min_stock
-            return (
-              <div
-                key={item.id}
-                className={`flex flex-col justify-between rounded-2xl bg-white p-5 shadow-xs ring-1 transition ${
-                  isLow ? 'ring-amber-300/90' : 'ring-stone-200/80 hover:ring-emerald-200'
-                }`}
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
+      {/* Items List */}
+      <div className="rounded-2xl bg-white shadow-xs ring-1 ring-stone-200/80">
+        {loading ? (
+          <div className="space-y-3 p-5">
+            {[1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="h-14 animate-pulse rounded-xl bg-stone-100" />
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
+            {activeTab === 'thuoc_thang' ? (
+              <Leaf className="mb-3 h-10 w-10 text-stone-300" />
+            ) : activeTab === 'thanh_pham' ? (
+              <Package className="mb-3 h-10 w-10 text-stone-300" />
+            ) : (
+              <Syringe className="mb-3 h-10 w-10 text-stone-300" />
+            )}
+            <p className="text-sm font-semibold text-stone-800">
+              {activeTab === 'thuoc_thang'
+                ? 'Kho các vị thuốc thang chưa có dữ liệu phù hợp'
+                : activeTab === 'thanh_pham'
+                  ? 'Kho thuốc thành phẩm chưa có dữ liệu phù hợp'
+                  : 'Kho vật tư y tế chưa có dữ liệu phù hợp'}
+            </p>
+            <p className="mt-1 text-xs text-stone-500">
+              {activeTab === 'thuoc_thang'
+                ? 'Thêm các vị thuốc Đông y (Đương quy, Hoàng kỳ, Cam thảo...) để sử dụng khi kê đơn thuốc thang.'
+                : activeTab === 'thanh_pham'
+                  ? 'Thêm thuốc viên hoàn, viên nang, cao lỏng, thuốc xoa bóp... để sử dụng khi kê đơn thuốc thành phẩm.'
+                  : 'Thêm kim châm cứu dùng 1 lần, điếu ngải, bông cồn, chỉ catgut, găng tay y tế... để theo dõi tồn kho.'}
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Desktop Table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-stone-200 bg-stone-50/70 text-xs font-semibold uppercase tracking-wide text-stone-500">
+                    <th className="px-5 py-3.5">
+                      {activeTab === 'thuoc_thang'
+                        ? 'Tên vị thuốc'
+                        : activeTab === 'thanh_pham'
+                          ? 'Tên thuốc thành phẩm'
+                          : 'Tên vật tư y tế'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {activeTab === 'thuoc_thang'
+                        ? 'Nhóm dược liệu'
+                        : activeTab === 'thanh_pham'
+                          ? 'Dạng bào chế / Nhóm'
+                          : 'Nhóm vật tư'}
+                    </th>
+                    <th className="px-4 py-3.5">
+                      {activeTab === 'thuoc_thang' ? 'Tính vị' : 'Quy cách / Hãng'}
+                    </th>
+                    <th className="px-4 py-3.5 text-right">Tồn kho</th>
+                    <th className="px-4 py-3.5 text-right">Đơn giá</th>
+                    <th className="px-5 py-3.5 text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {filtered.map((item) => {
+                    const isLow = item.stock_quantity <= item.min_stock
+                    return (
+                      <tr
+                        key={item.id}
+                        className={`transition ${
+                          isLow ? 'bg-amber-50/35 hover:bg-amber-50/60' : 'hover:bg-emerald-50/25'
+                        }`}
+                      >
+                        <td className="px-5 py-3.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-semibold text-stone-900">{item.name}</p>
+                            {isLow && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                                <AlertTriangle className="h-3 w-3" />
+                                Sắp hết
+                              </span>
+                            )}
+                          </div>
+                          {item.notes && (
+                            <p className="mt-0.5 line-clamp-1 text-xs text-stone-500">
+                              {item.notes}
+                            </p>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5">
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                              activeTab === 'thuoc_thang'
+                                ? 'bg-emerald-50 text-emerald-800'
+                                : activeTab === 'thanh_pham'
+                                  ? 'bg-teal-50 text-teal-800'
+                                  : 'bg-sky-50 text-sky-800'
+                            }`}
+                          >
+                            {item.category}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-stone-600">
+                          {activeTab === 'thuoc_thang' ? (
+                            <span>{item.taste_nature || '—'}</span>
+                          ) : (
+                            <div className="space-y-0.5">
+                              {item.dosage_form && <p>{item.dosage_form}</p>}
+                              {item.manufacturer && (
+                                <p className="text-stone-400">{item.manufacturer}</p>
+                              )}
+                              {!item.dosage_form && !item.manufacturer && <span>—</span>}
+                            </div>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                          <p className={`font-bold ${isLow ? 'text-amber-700' : 'text-stone-900'}`}>
+                            {item.stock_quantity}{' '}
+                            <span className="text-xs font-medium text-stone-500">{item.unit}</span>
+                          </p>
+                          <p className="text-[11px] text-stone-400">
+                            Tối thiểu: {item.min_stock} {item.unit}
+                          </p>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                          <p className="font-semibold text-emerald-800">
+                            {formatCurrency(item.unit_price)}
+                          </p>
+                          <p className="text-[11px] text-stone-400">/ {item.unit}</p>
+                        </td>
+                        <td className="whitespace-nowrap px-5 py-3.5">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRestockItem(item)
+                                setRestockDelta(item.inventory_type === 'thuoc_thang' ? '500' : '10')
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
+                            >
+                              <PackagePlus className="h-3.5 w-3.5" />
+                              Nhập kho
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEdit(item)}
+                              title="Chỉnh sửa"
+                              className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+                            >
+                              <Edit2 className="h-4 w-4" />
+                            </button>
+                            {isManager && (
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(item)}
+                                title="Xóa"
+                                className="rounded-lg p-1.5 text-stone-500 hover:bg-rose-50 hover:text-rose-600"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile List */}
+            <div className="divide-y divide-stone-100 md:hidden">
+              {filtered.map((item) => {
+                const isLow = item.stock_quantity <= item.min_stock
+                return (
+                  <div
+                    key={item.id}
+                    className={`space-y-2 p-4 ${isLow ? 'bg-amber-50/35' : ''}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
                       <span
-                        className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                        className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
                           activeTab === 'thuoc_thang'
                             ? 'bg-emerald-50 text-emerald-800'
                             : activeTab === 'thanh_pham'
@@ -503,83 +640,84 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
                       >
                         {item.category}
                       </span>
-                      <h3 className="mt-2 text-base font-bold text-stone-900">{item.name}</h3>
+                      {isLow && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                          <AlertTriangle className="h-3 w-3" />
+                          Sắp hết
+                        </span>
+                      )}
                     </div>
-                    {isLow && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
-                        <AlertTriangle className="h-3.5 w-3.5" />
-                        Sắp hết
-                      </span>
-                    )}
-                  </div>
 
-                  {activeTab === 'thuoc_thang' ? (
-                    item.taste_nature && (
-                      <p className="mt-1 text-xs font-medium text-stone-500">
-                        Tính vị: {item.taste_nature}
-                      </p>
-                    )
-                  ) : (
-                    <div className="mt-1 space-y-0.5 text-xs text-stone-500">
-                      {item.dosage_form && <p>Quy cách: {item.dosage_form}</p>}
-                      {item.manufacturer && <p>Hãng / Nguồn: {item.manufacturer}</p>}
-                    </div>
-                  )}
-
-                  {item.notes && (
-                    <p className="mt-2 line-clamp-2 text-xs text-stone-600">{item.notes}</p>
-                  )}
-                </div>
-
-                <div className="mt-4 border-t border-stone-100 pt-3.5">
-                  <div className="flex items-end justify-between gap-2">
                     <div>
-                      <p className="text-xs text-stone-500">Tồn kho hiện tại</p>
-                      <p className={`text-lg font-bold ${isLow ? 'text-amber-700' : 'text-stone-900'}`}>
-                        {item.stock_quantity} <span className="text-xs font-medium">{item.unit}</span>
-                      </p>
+                      <p className="text-sm font-semibold text-stone-900">{item.name}</p>
+                      {activeTab === 'thuoc_thang' ? (
+                        item.taste_nature && (
+                          <p className="mt-0.5 text-xs text-stone-500">
+                            Tính vị: {item.taste_nature}
+                          </p>
+                        )
+                      ) : (
+                        (item.dosage_form || item.manufacturer) && (
+                          <p className="mt-0.5 text-xs text-stone-500">
+                            {[item.dosage_form, item.manufacturer].filter(Boolean).join(' • ')}
+                          </p>
+                        )
+                      )}
+                      {item.notes && (
+                        <p className="mt-0.5 line-clamp-1 text-xs text-stone-500">{item.notes}</p>
+                      )}
                     </div>
-                    <div className="text-right">
-                      <p className="text-xs text-stone-500">Đơn giá / {item.unit}</p>
-                      <p className="text-sm font-semibold text-emerald-800">
-                        {formatCurrency(item.unit_price)}
-                      </p>
-                    </div>
-                  </div>
 
-                  <div className="mt-3 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRestockItem(item)
-                        setRestockDelta(item.inventory_type === 'thuoc_thang' ? '500' : '10')
-                      }}
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
-                    >
-                      <PackagePlus className="h-3.5 w-3.5" />
-                      Nhập kho
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEdit(item)}
-                      className="rounded-xl border border-stone-200 p-1.5 text-stone-500 hover:bg-stone-50 hover:text-stone-900"
-                    >
-                      <Edit2 className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(item)}
-                      className="rounded-xl border border-stone-200 p-1.5 text-stone-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex items-baseline gap-3 text-xs">
+                        <span>
+                          Tồn:{' '}
+                          <strong className={isLow ? 'text-amber-700' : 'text-stone-900'}>
+                            {item.stock_quantity} {item.unit}
+                          </strong>
+                        </span>
+                        <span className="font-semibold text-emerald-800">
+                          {formatCurrency(item.unit_price)}/{item.unit}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRestockItem(item)
+                            setRestockDelta(item.inventory_type === 'thuoc_thang' ? '500' : '10')
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                        >
+                          <PackagePlus className="h-3.5 w-3.5" />
+                          Nhập kho
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEdit(item)}
+                          className="rounded-lg border border-stone-200 p-1.5 text-stone-500 hover:bg-stone-50 hover:text-stone-900"
+                        >
+                          <Edit2 className="h-4 w-4" />
+                        </button>
+                        {isManager && (
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(item)}
+                            className="rounded-lg border border-stone-200 p-1.5 text-stone-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      )}
+                )
+              })}
+            </div>
+          </>
+        )}
+      </div>
 
       {/* Add / Edit Item Modal */}
       <Modal

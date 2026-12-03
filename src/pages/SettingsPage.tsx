@@ -17,7 +17,13 @@ import {
 import { createEphemeralAuthClient, supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { Modal } from '../components/Modal'
-import { STAFF_ROLES, compareVi, translateAuthError } from '../lib/format'
+import { PasswordChecklist } from '../components/PasswordChecklist'
+import {
+  STAFF_ROLES,
+  compareVi,
+  translateAuthError,
+  validateStrongPassword,
+} from '../lib/format'
 import type { Clinic, Profile } from '../types/database'
 
 interface SettingsPageProps {
@@ -135,9 +141,9 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
         clinics.find((c) => c.id === effectiveClinicId) ?? selectedClinic
       const effectiveRole = isManager ? role : profile?.role || role
 
-      const { error } = await supabase.from('profiles').upsert(
-        {
-          id: user.id,
+      const { error } = await supabase
+        .from('profiles')
+        .update({
           email: user.email ?? null,
           full_name: fullName.trim() || 'Bác sĩ YHCT',
           role: effectiveRole,
@@ -145,9 +151,8 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
           clinic_id: effectiveClinic.id,
           clinic_name: effectiveClinic.name,
           phone: phone.trim() || effectiveClinic.phone || null,
-        },
-        { onConflict: 'id' }
-      )
+        })
+        .eq('id', user.id)
       if (error) throw error
       await refreshProfile()
       await loadStaff()
@@ -225,8 +230,9 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
       onNotify('Vui lòng nhập mật khẩu hiện tại.', 'error')
       return
     }
-    if (passwordForm.newPassword.length < 6) {
-      onNotify('Mật khẩu mới phải có ít nhất 6 ký tự.', 'error')
+    const pwdError = validateStrongPassword(passwordForm.newPassword)
+    if (pwdError) {
+      onNotify(pwdError, 'error')
       return
     }
     if (passwordForm.newPassword !== passwordForm.confirmNewPassword) {
@@ -286,8 +292,9 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
       onNotify('Vui lòng nhập email đăng nhập.', 'error')
       return
     }
-    if (newUserForm.password.length < 6) {
-      onNotify('Mật khẩu phải có ít nhất 6 ký tự.', 'error')
+    const pwdError = validateStrongPassword(newUserForm.password)
+    if (pwdError) {
+      onNotify(pwdError, 'error')
       return
     }
     if (newUserForm.password !== newUserForm.confirmPassword) {
@@ -297,41 +304,22 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
 
     setCreatingUser(true)
     try {
-      const ephemeralClient = createEphemeralAuthClient()
-      const { data, error } = await ephemeralClient.auth.signUp({
-        email: newUserForm.email.trim(),
-        password: newUserForm.password,
-        options: {
-          data: {
-            full_name: newUserForm.full_name.trim(),
-            role: newUserForm.role,
-            specialty: newUserForm.specialty.trim() || 'Y học cổ truyền',
-            phone: newUserForm.phone.trim() || null,
-            clinic_id: targetClinic.id,
-            clinic_name: targetClinic.name,
-          },
-        },
+      const { error } = await supabase.rpc('create_clinic_user', {
+        p_email: newUserForm.email.trim(),
+        p_password: newUserForm.password,
+        p_full_name: newUserForm.full_name.trim(),
+        p_role: newUserForm.role,
+        p_specialty: newUserForm.specialty.trim() || 'Y học cổ truyền',
+        p_phone: newUserForm.phone.trim() || null,
       })
 
       if (error) throw error
 
-      // Clear ephemeral in-memory session if auto-confirmed
-      if (data.session) {
-        await ephemeralClient.auth.signOut()
-      }
-
       setCreateUserOpen(false)
       await loadStaff()
-
-      if (data.session) {
-        onNotify(
-          `Đã tạo tài khoản "${newUserForm.full_name.trim()}" (${newUserForm.email.trim()}) thành công! Người dùng có thể đăng nhập ngay.`
-        )
-      } else {
-        onNotify(
-          `Đã tạo tài khoản "${newUserForm.full_name.trim()}". Người dùng cần xác nhận email (${newUserForm.email.trim()}) trước khi đăng nhập.`
-        )
-      }
+      onNotify(
+        `Đã tạo tài khoản "${newUserForm.full_name.trim()}" (${newUserForm.email.trim()}) thành công! Người dùng có thể đăng nhập ngay mà không cần xác nhận email.`
+      )
     } catch (err) {
       onNotify(
         translateAuthError(err instanceof Error ? err.message : 'Không thể tạo tài khoản mới.'),
@@ -621,7 +609,7 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
         open={createUserOpen}
         onClose={() => setCreateUserOpen(false)}
         title="Tạo tài khoản người dùng mới"
-        subtitle="Tạo tài khoản đăng nhập mới cho Bác sĩ, Y sĩ hoặc Quản lý của phòng khám"
+        subtitle="Tài khoản được kích hoạt ngay, không cần xác nhận email"
         maxWidthClass="max-w-xl"
       >
         <form onSubmit={handleCreateUser} className="space-y-4">
@@ -719,47 +707,50 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-stone-700">
-                Mật khẩu <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
+          <div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-sm font-medium text-stone-700">
+                  Mật khẩu <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    value={newUserForm.password}
+                    onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
+                    placeholder="Tối thiểu 8 ký tự"
+                    className="w-full rounded-xl border border-stone-200 py-2 pl-3.5 pr-10 text-sm outline-none focus:border-emerald-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((prev) => !prev)}
+                    aria-label={showNewPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
+                  >
+                    {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-medium text-stone-700">
+                  Xác nhận mật khẩu <span className="text-rose-500">*</span>
+                </label>
                 <input
                   type={showNewPassword ? 'text' : 'password'}
                   required
-                  minLength={6}
-                  value={newUserForm.password}
-                  onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
-                  placeholder="Tối thiểu 6 ký tự"
-                  className="w-full rounded-xl border border-stone-200 py-2 pl-3.5 pr-10 text-sm outline-none focus:border-emerald-600"
+                  minLength={8}
+                  value={newUserForm.confirmPassword}
+                  onChange={(e) =>
+                    setNewUserForm({ ...newUserForm, confirmPassword: e.target.value })
+                  }
+                  placeholder="Nhập lại mật khẩu"
+                  className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowNewPassword((prev) => !prev)}
-                  aria-label={showNewPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
-                >
-                  {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
               </div>
             </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-stone-700">
-                Xác nhận mật khẩu <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type={showNewPassword ? 'text' : 'password'}
-                required
-                minLength={6}
-                value={newUserForm.confirmPassword}
-                onChange={(e) =>
-                  setNewUserForm({ ...newUserForm, confirmPassword: e.target.value })
-                }
-                placeholder="Nhập lại mật khẩu"
-                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
-              />
-            </div>
+            <PasswordChecklist password={newUserForm.password} />
           </div>
 
           <div className="flex justify-end gap-2.5 border-t border-stone-200 pt-4">
@@ -825,13 +816,14 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
             <input
               type={showChangePassword ? 'text' : 'password'}
               required
-              minLength={6}
+              minLength={8}
               autoComplete="new-password"
               value={passwordForm.newPassword}
               onChange={(e) => setPasswordForm({ ...passwordForm, newPassword: e.target.value })}
-              placeholder="Tối thiểu 6 ký tự"
+              placeholder="Tối thiểu 8 ký tự"
               className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
             />
+            <PasswordChecklist password={passwordForm.newPassword} />
           </div>
 
           <div>
@@ -841,7 +833,7 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
             <input
               type={showChangePassword ? 'text' : 'password'}
               required
-              minLength={6}
+              minLength={8}
               autoComplete="new-password"
               value={passwordForm.confirmNewPassword}
               onChange={(e) =>

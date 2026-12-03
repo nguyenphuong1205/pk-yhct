@@ -28,7 +28,7 @@ const emptyForm = {
 }
 
 export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
-  const { user } = useAuth()
+  const { user, isManager } = useAuth()
   const [treatments, setTreatments] = useState<Treatment[]>([])
   const [loading, setLoading] = useState(true)
   const [importing, setImporting] = useState(false)
@@ -173,6 +173,10 @@ export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
   }
 
   const handleDelete = async (t: Treatment) => {
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền xóa dữ liệu.', 'error')
+      return
+    }
     if (!window.confirm(`Xóa thủ thuật "${t.name}"?`)) return
     const { error } = await supabase.from('treatments').delete().eq('id', t.id)
     if (error) {
@@ -254,91 +258,188 @@ export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
         </div>
       </div>
 
-      {loading ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {[1, 2, 3, 4, 5, 6].map((i) => (
-            <div key={i} className="h-40 animate-pulse rounded-2xl bg-white ring-1 ring-stone-200/80" />
-          ))}
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl bg-white px-4 py-14 text-center ring-1 ring-stone-200/80">
-          <Activity className="mb-3 h-10 w-10 text-stone-300" />
-          <p className="text-sm font-semibold text-stone-800">Không tìm thấy thủ thuật YHCT nào</p>
-          <p className="mt-1 text-xs text-stone-500">
-            Thử từ khóa khác hoặc nhấn &quot;Nạp danh mục dịch vụ&quot; để bổ sung danh mục.
-          </p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {filtered.map((t) => (
-            <div
-              key={t.id}
-              className={`flex flex-col justify-between rounded-2xl bg-white p-5 shadow-xs ring-1 transition ${
-                t.is_active ? 'ring-stone-200/80 hover:ring-emerald-200' : 'opacity-70 ring-stone-200'
-              }`}
-            >
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {t.service_code && (
-                      <span className="inline-flex rounded-full bg-sky-50 px-2.5 py-0.5 font-mono text-xs font-semibold text-sky-800 ring-1 ring-sky-200/80">
-                        {t.service_code}
+      <div className="rounded-2xl bg-white shadow-xs ring-1 ring-stone-200/80">
+        {loading ? (
+          <div className="space-y-3 p-5">
+            {[1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="h-14 animate-pulse rounded-xl bg-stone-100" />
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
+            <Activity className="mb-3 h-10 w-10 text-stone-300" />
+            <p className="text-sm font-semibold text-stone-800">
+              Không tìm thấy thủ thuật YHCT nào
+            </p>
+            <p className="mt-1 text-xs text-stone-500">
+              Thử từ khóa khác hoặc nhấn &quot;Nạp danh mục dịch vụ&quot; để bổ sung danh mục.
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Desktop Table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-stone-200 bg-stone-50/70 text-xs font-semibold uppercase tracking-wide text-stone-500">
+                    <th className="px-5 py-3.5">Mã DV</th>
+                    <th className="px-4 py-3.5">Tên dịch vụ / thủ thuật</th>
+                    <th className="px-4 py-3.5">Nhóm / Loại</th>
+                    <th className="px-4 py-3.5">Thời lượng</th>
+                    <th className="px-4 py-3.5 text-right">Đơn giá</th>
+                    <th className="px-4 py-3.5 text-center">Trạng thái</th>
+                    <th className="px-5 py-3.5 text-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {filtered.map((t) => (
+                    <tr
+                      key={t.id}
+                      className={`transition hover:bg-emerald-50/25 ${
+                        t.is_active ? '' : 'opacity-65'
+                      }`}
+                    >
+                      <td className="whitespace-nowrap px-5 py-3.5">
+                        {t.service_code ? (
+                          <span className="inline-flex rounded-full bg-sky-50 px-2.5 py-0.5 font-mono text-xs font-semibold text-sky-800 ring-1 ring-sky-200/80">
+                            {t.service_code}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-stone-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <p className="font-semibold text-stone-900">{t.name}</p>
+                        {t.description && (
+                          <p className="mt-0.5 text-xs text-stone-500">{t.description}</p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <span className="inline-flex rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-medium text-stone-700">
+                          {t.category || 'Khác'}
+                        </span>
+                        <p className="mt-0.5 text-[11px] text-stone-400">
+                          {t.service_type || 'THỦ THUẬT'}
+                        </p>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-xs text-stone-600">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3.5 w-3.5 text-stone-400" />
+                          {t.duration_minutes} phút
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-right font-bold text-emerald-800">
+                        {formatCurrency(t.price)}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-center">
+                        <button
+                          type="button"
+                          onClick={() => toggleActive(t)}
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 transition ${
+                            t.is_active
+                              ? 'bg-emerald-50 text-emerald-800 ring-emerald-200 hover:bg-emerald-100'
+                              : 'bg-stone-100 text-stone-600 ring-stone-200 hover:bg-stone-200'
+                          }`}
+                        >
+                          {t.is_active ? 'Đang áp dụng' : 'Tạm ngưng'}
+                        </button>
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3.5">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEdit(t)}
+                            title="Chỉnh sửa"
+                            className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+                          >
+                            <Edit2 className="h-4 w-4" />
+                          </button>
+                          {isManager && (
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(t)}
+                              title="Xóa"
+                              className="rounded-lg p-1.5 text-stone-500 hover:bg-rose-50 hover:text-rose-600"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile List */}
+            <div className="divide-y divide-stone-100 md:hidden">
+              {filtered.map((t) => (
+                <div
+                  key={t.id}
+                  className={`space-y-2 p-4 ${t.is_active ? '' : 'opacity-65'}`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {t.service_code && (
+                        <span className="inline-flex rounded-full bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-800 ring-1 ring-sky-200/80">
+                          {t.service_code}
+                        </span>
+                      )}
+                      <span className="inline-flex rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-700">
+                        {t.category || 'Khác'}
                       </span>
-                    )}
-                    <span className="inline-flex rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-medium text-stone-700">
-                      {t.category || 'Khác'}
-                    </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => toggleActive(t)}
+                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${
+                        t.is_active
+                          ? 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                          : 'bg-stone-100 text-stone-600 ring-stone-200'
+                      }`}
+                    >
+                      {t.is_active ? 'Đang áp dụng' : 'Tạm ngưng'}
+                    </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => toggleActive(t)}
-                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${
-                      t.is_active
-                        ? 'bg-emerald-50 text-emerald-800 ring-emerald-200'
-                        : 'bg-stone-100 text-stone-600 ring-stone-200'
-                    }`}
-                  >
-                    {t.is_active ? 'Đang áp dụng' : 'Tạm ngưng'}
-                  </button>
-                </div>
+                  <div>
+                    <p className="text-sm font-semibold text-stone-900">{t.name}</p>
+                    <p className="mt-0.5 text-xs text-stone-500">
+                      {t.service_type || 'THỦ THUẬT'} • {t.duration_minutes} phút
+                      {t.description ? ` • ${t.description}` : ''}
+                    </p>
+                  </div>
 
-                <h3 className="mt-2.5 text-base font-bold text-stone-900">{t.name}</h3>
-                <p className="mt-1 text-xs text-stone-500">
-                  Loại: {t.service_type || 'THỦ THUẬT'}
-                  {t.description ? ` • ${t.description}` : ''}
-                </p>
-              </div>
-
-              <div className="mt-4 flex items-center justify-between border-t border-stone-100 pt-3.5">
-                <div className="space-y-0.5">
-                  <p className="text-base font-bold text-emerald-800">{formatCurrency(t.price)}</p>
-                  <p className="inline-flex items-center gap-1 text-xs text-stone-500">
-                    <Clock className="h-3.5 w-3.5" />
-                    {t.duration_minutes} phút / lần
-                  </p>
+                  <div className="flex items-center justify-between pt-1">
+                    <p className="text-sm font-bold text-emerald-800">
+                      {formatCurrency(t.price)}
+                    </p>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEdit(t)}
+                        className="rounded-lg border border-stone-200 p-1.5 text-stone-500 hover:bg-stone-50 hover:text-stone-900"
+                      >
+                        <Edit2 className="h-4 w-4" />
+                      </button>
+                      {isManager && (
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(t)}
+                          className="rounded-lg border border-stone-200 p-1.5 text-stone-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => openEdit(t)}
-                    className="rounded-xl border border-stone-200 p-2 text-stone-500 hover:bg-stone-50 hover:text-stone-900"
-                  >
-                    <Edit2 className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(t)}
-                    className="rounded-xl border border-stone-200 p-2 text-stone-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
+              ))}
             </div>
-          ))}
-        </div>
-      )}
+          </>
+        )}
+      </div>
 
       <Modal
         open={modalOpen}

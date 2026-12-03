@@ -14,7 +14,8 @@ import {
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
-import { translateAuthError } from '../lib/format'
+import { PasswordChecklist } from '../components/PasswordChecklist'
+import { translateAuthError, validateStrongPassword } from '../lib/format'
 import type { Clinic } from '../types/database'
 
 type AuthMode = 'login' | 'reset' | 'update-password'
@@ -146,8 +147,9 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
     setSuccessMessage(null)
 
     if (mode === 'update-password') {
-      if (newPassword.length < 6) {
-        setError('Mật khẩu mới phải có ít nhất 6 ký tự.')
+      const pwdError = validateStrongPassword(newPassword)
+      if (pwdError) {
+        setError(pwdError)
         return
       }
       if (newPassword !== confirmNewPassword) {
@@ -188,8 +190,8 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
       return
     }
 
-    if (password.length < 6) {
-      setError('Mật khẩu phải có ít nhất 6 ký tự.')
+    if (!password) {
+      setError('Vui lòng nhập mật khẩu.')
       return
     }
 
@@ -341,11 +343,11 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
                       <input
                         type={showPassword ? 'text' : 'password'}
                         required
-                        minLength={6}
+                        minLength={8}
                         autoComplete="new-password"
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
-                        placeholder="Nhập mật khẩu mới (tối thiểu 6 ký tự)"
+                        placeholder="Ít nhất 8 ký tự (hoa, thường, số, ký tự đặc biệt)"
                         className="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-10 pr-10 text-sm text-stone-900 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
                       />
                       <button
@@ -361,6 +363,7 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
                         )}
                       </button>
                     </div>
+                    <PasswordChecklist password={newPassword} />
                   </div>
 
                   <div>
@@ -372,7 +375,7 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
                       <input
                         type={showPassword ? 'text' : 'password'}
                         required
-                        minLength={6}
+                        minLength={8}
                         autoComplete="new-password"
                         value={confirmNewPassword}
                         onChange={(e) => setConfirmNewPassword(e.target.value)}
@@ -439,11 +442,10 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
                         <input
                           type={showPassword ? 'text' : 'password'}
                           required
-                          minLength={6}
                           autoComplete="current-password"
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
-                          placeholder="Nhập mật khẩu (tối thiểu 6 ký tự)"
+                          placeholder="Nhập mật khẩu đăng nhập"
                           className="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-10 pr-10 text-sm text-stone-900 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
                         />
                         <button

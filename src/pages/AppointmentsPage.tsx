@@ -30,7 +30,7 @@ const STATUS_STYLE: Record<string, string> = {
 }
 
 export function AppointmentsPage({ onStartExam, onNotify }: AppointmentsPageProps) {
-  const { user } = useAuth()
+  const { user, isManager } = useAuth()
   const [appointments, setAppointments] = useState<AppointmentWithPatient[]>([])
   const [patients, setPatients] = useState<Patient[]>([])
   const [loading, setLoading] = useState(true)
@@ -146,6 +146,10 @@ export function AppointmentsPage({ onStartExam, onNotify }: AppointmentsPageProp
   }
 
   const handleDelete = async (appt: AppointmentWithPatient) => {
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền xóa dữ liệu.', 'error')
+      return
+    }
     if (!window.confirm('Bạn có chắc muốn xóa lịch hẹn này?')) return
     const { error } = await supabase.from('appointments').delete().eq('id', appt.id)
     if (error) {
@@ -293,14 +297,16 @@ export function AppointmentsPage({ onStartExam, onNotify }: AppointmentsPageProp
                 >
                   <Edit2 className="h-4 w-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(appt)}
-                  title="Xóa"
-                  className="rounded-xl border border-stone-200 p-2 text-stone-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                {isManager && (
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(appt)}
+                    title="Xóa"
+                    className="rounded-xl border border-stone-200 p-2 text-stone-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
               </div>
             </div>
           ))
