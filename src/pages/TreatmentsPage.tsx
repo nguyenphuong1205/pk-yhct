@@ -1,0 +1,474 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import { Activity, Clock, Download, Edit2, Plus, Search, Trash2 } from 'lucide-react'
+import { supabase } from '../lib/supabase'
+import { useAuth } from '../contexts/AuthContext'
+import { Modal } from '../components/Modal'
+import { compareVi, formatCurrency } from '../lib/format'
+import {
+  SERVICE_TYPES,
+  STANDARD_YHCT_TREATMENTS,
+  TREATMENT_CATEGORIES,
+} from '../lib/yhctTreatments'
+import type { Treatment } from '../types/database'
+
+interface TreatmentsPageProps {
+  onNotify: (message: string, type?: 'success' | 'error') => void
+}
+
+const emptyForm = {
+  service_code: '',
+  name: '',
+  service_type: 'THỦ THUẬT',
+  category: 'Châm cứu',
+  duration_minutes: '30',
+  price: '50000',
+  description: '',
+  is_active: true,
+}
+
+export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
+  const { user } = useAuth()
+  const [treatments, setTreatments] = useState<Treatment[]>([])
+  const [loading, setLoading] = useState(true)
+  const [importing, setImporting] = useState(false)
+  const [search, setSearch] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState('Tất cả')
+
+  const [modalOpen, setModalOpen] = useState(false)
+  const [editing, setEditing] = useState<Treatment | null>(null)
+  const [form, setForm] = useState(emptyForm)
+  const [saving, setSaving] = useState(false)
+
+  const loadTreatments = useCallback(async () => {
+    setLoading(true)
+    const { data, error } = await supabase
+      .from('treatments')
+      .select('*')
+      .order('service_code', { ascending: true, nullsFirst: false })
+      .order('name', { ascending: true })
+    if (error) {
+      onNotify('Không thể tải danh mục thủ thuật YHCT.', 'error')
+    } else {
+      setTreatments([...(data ?? [])].sort((a, b) => compareVi(a.name, b.name)))
+    }
+    setLoading(false)
+  }, [onNotify])
+
+  useEffect(() => {
+    void loadTreatments()
+  }, [loadTreatments])
+
+  const openCreate = () => {
+    setEditing(null)
+    setForm(emptyForm)
+    setModalOpen(true)
+  }
+
+  const openEdit = (t: Treatment) => {
+    setEditing(t)
+    setForm({
+      service_code: t.service_code ?? '',
+      name: t.name,
+      service_type: t.service_type || 'THỦ THUẬT',
+      category: t.category || 'Khác',
+      duration_minutes: String(t.duration_minutes),
+      price: String(t.price),
+      description: t.description ?? '',
+      is_active: t.is_active,
+    })
+    setModalOpen(true)
+  }
+
+  const handleImportCatalog = async () => {
+    if (!user) return
+    setImporting(true)
+    try {
+      const existingNames = new Set(treatments.map((t) => t.name.trim().toLowerCase()))
+      const existingCodes = new Set(
+        treatments.map((t) => (t.service_code ?? '').trim().toLowerCase()).filter(Boolean)
+      )
+      const missing = STANDARD_YHCT_TREATMENTS.filter((item) => {
+        const nameMatch = existingNames.has(item.name.trim().toLowerCase())
+        const codeMatch = item.service_code
+          ? existingCodes.has(item.service_code.trim().toLowerCase())
+          : false
+        return !nameMatch && !codeMatch
+      })
+
+      if (missing.length === 0) {
+        onNotify('Danh mục dịch vụ / thủ thuật đã đầy đủ.')
+        return
+      }
+
+      const { error } = await supabase.from('treatments').insert(
+        missing.map((item) => ({
+          user_id: user.id,
+          service_code: item.service_code,
+          name: item.name,
+          service_type: item.service_type,
+          category: item.category,
+          duration_minutes: item.duration_minutes,
+          price: item.price,
+          description: item.description,
+          is_active: true,
+        }))
+      )
+      if (error) throw error
+      onNotify(`Đã nạp thêm ${missing.length} dịch vụ / thủ thuật vào danh sách.`)
+      void loadTreatments()
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không thể nạp danh mục dịch vụ.', 'error')
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!user) return
+    setSaving(true)
+
+    const payload = {
+      service_code: form.service_code.trim() || null,
+      name: form.name.trim(),
+      service_type: form.service_type || 'THỦ THUẬT',
+      category: form.category || 'Khác',
+      duration_minutes: Math.max(5, Number(form.duration_minutes) || 30),
+      price: Math.max(0, Number(form.price) || 0),
+      description: form.description.trim() || null,
+      is_active: form.is_active,
+    }
+
+    try {
+      if (editing) {
+        const { error } = await supabase.from('treatments').update(payload).eq('id', editing.id)
+        if (error) throw error
+        onNotify('Đã cập nhật dịch vụ / thủ thuật.')
+      } else {
+        const { error } = await supabase.from('treatments').insert({ ...payload, user_id: user.id })
+        if (error) throw error
+        onNotify('Đã thêm dịch vụ / thủ thuật mới.')
+      }
+      setModalOpen(false)
+      void loadTreatments()
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không thể lưu thủ thuật.', 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const toggleActive = async (t: Treatment) => {
+    const { error } = await supabase
+      .from('treatments')
+      .update({ is_active: !t.is_active })
+      .eq('id', t.id)
+    if (error) {
+      onNotify('Không thể thay đổi trạng thái dịch vụ.', 'error')
+      return
+    }
+    onNotify(t.is_active ? 'Đã tạm ngưng dịch vụ.' : 'Đã kích hoạt lại dịch vụ.')
+    void loadTreatments()
+  }
+
+  const handleDelete = async (t: Treatment) => {
+    if (!window.confirm(`Xóa thủ thuật "${t.name}"?`)) return
+    const { error } = await supabase.from('treatments').delete().eq('id', t.id)
+    if (error) {
+      onNotify('Không thể xóa thủ thuật.', 'error')
+      return
+    }
+    onNotify(`Đã xóa thủ thuật ${t.name}.`)
+    void loadTreatments()
+  }
+
+  const availableCategories = Array.from(
+    new Set([...TREATMENT_CATEGORIES, ...treatments.map((t) => t.category).filter(Boolean)])
+  )
+
+  const filtered = treatments.filter((t) => {
+    const q = search.trim().toLowerCase()
+    const matchQ =
+      !q ||
+      t.name.toLowerCase().includes(q) ||
+      (t.service_code ?? '').toLowerCase().includes(q) ||
+      (t.service_type ?? '').toLowerCase().includes(q) ||
+      (t.category ?? '').toLowerCase().includes(q) ||
+      (t.description ?? '').toLowerCase().includes(q)
+    const matchCat = categoryFilter === 'Tất cả' || t.category === categoryFilter
+    return matchQ && matchCat
+  })
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col gap-3 rounded-2xl bg-white p-4 shadow-xs ring-1 ring-stone-200/80">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Tìm theo tên dịch vụ hoặc mã dịch vụ (VD: K0003, TT0003, TT0099)..."
+              className="w-full rounded-xl border border-stone-200 py-2 pl-10 pr-3.5 text-sm outline-none focus:border-emerald-600"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleImportCatalog}
+              disabled={importing}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-60"
+            >
+              <Download className="h-4 w-4" />
+              {importing ? 'Đang nạp...' : 'Nạp danh mục dịch vụ'}
+            </button>
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+            >
+              <Plus className="h-4 w-4" />
+              Thêm thủ thuật
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {['Tất cả', ...availableCategories].map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setCategoryFilter(cat)}
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                categoryFilter === cat
+                  ? 'bg-emerald-700 text-white'
+                  : 'bg-stone-100 text-stone-600 hover:bg-stone-200/70'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {[1, 2, 3, 4, 5, 6].map((i) => (
+            <div key={i} className="h-40 animate-pulse rounded-2xl bg-white ring-1 ring-stone-200/80" />
+          ))}
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl bg-white px-4 py-14 text-center ring-1 ring-stone-200/80">
+          <Activity className="mb-3 h-10 w-10 text-stone-300" />
+          <p className="text-sm font-semibold text-stone-800">Không tìm thấy thủ thuật YHCT nào</p>
+          <p className="mt-1 text-xs text-stone-500">
+            Thử từ khóa khác hoặc nhấn &quot;Nạp danh mục dịch vụ&quot; để bổ sung danh mục.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {filtered.map((t) => (
+            <div
+              key={t.id}
+              className={`flex flex-col justify-between rounded-2xl bg-white p-5 shadow-xs ring-1 transition ${
+                t.is_active ? 'ring-stone-200/80 hover:ring-emerald-200' : 'opacity-70 ring-stone-200'
+              }`}
+            >
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {t.service_code && (
+                      <span className="inline-flex rounded-full bg-sky-50 px-2.5 py-0.5 font-mono text-xs font-semibold text-sky-800 ring-1 ring-sky-200/80">
+                        {t.service_code}
+                      </span>
+                    )}
+                    <span className="inline-flex rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-medium text-stone-700">
+                      {t.category || 'Khác'}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => toggleActive(t)}
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${
+                      t.is_active
+                        ? 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                        : 'bg-stone-100 text-stone-600 ring-stone-200'
+                    }`}
+                  >
+                    {t.is_active ? 'Đang áp dụng' : 'Tạm ngưng'}
+                  </button>
+                </div>
+
+                <h3 className="mt-2.5 text-base font-bold text-stone-900">{t.name}</h3>
+                <p className="mt-1 text-xs text-stone-500">
+                  Loại: {t.service_type || 'THỦ THUẬT'}
+                  {t.description ? ` • ${t.description}` : ''}
+                </p>
+              </div>
+
+              <div className="mt-4 flex items-center justify-between border-t border-stone-100 pt-3.5">
+                <div className="space-y-0.5">
+                  <p className="text-base font-bold text-emerald-800">{formatCurrency(t.price)}</p>
+                  <p className="inline-flex items-center gap-1 text-xs text-stone-500">
+                    <Clock className="h-3.5 w-3.5" />
+                    {t.duration_minutes} phút / lần
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openEdit(t)}
+                    className="rounded-xl border border-stone-200 p-2 text-stone-500 hover:bg-stone-50 hover:text-stone-900"
+                  >
+                    <Edit2 className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(t)}
+                    className="rounded-xl border border-stone-200 p-2 text-stone-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editing ? 'Chỉnh sửa thủ thuật / dịch vụ' : 'Thêm thủ thuật / dịch vụ mới'}
+      >
+        <form onSubmit={handleSave} className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-stone-700">Mã dịch vụ</label>
+              <input
+                type="text"
+                value={form.service_code}
+                onChange={(e) => setForm({ ...form, service_code: e.target.value })}
+                placeholder="VD: K0003, TT0003"
+                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 font-mono text-sm outline-none focus:border-emerald-600"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-stone-700">Loại dịch vụ</label>
+              <select
+                value={form.service_type}
+                onChange={(e) => setForm({ ...form, service_type: e.target.value })}
+                className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+              >
+                {SERVICE_TYPES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-stone-700">
+                Chi tiết dịch vụ
+              </label>
+              <select
+                value={form.category}
+                onChange={(e) => setForm({ ...form, category: e.target.value })}
+                className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+              >
+                {TREATMENT_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-sm font-medium text-stone-700">
+              Tên dịch vụ / thủ thuật <span className="text-rose-500">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder="VD: Điện châm điều trị hội chứng tiền đình..."
+              className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-stone-700">
+                Thời lượng (phút)
+              </label>
+              <input
+                type="number"
+                min="5"
+                value={form.duration_minutes}
+                onChange={(e) => setForm({ ...form, duration_minutes: e.target.value })}
+                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-stone-700">
+                Đơn giá / lần (VNĐ)
+              </label>
+              <input
+                type="number"
+                min="0"
+                value={form.price}
+                onChange={(e) => setForm({ ...form, price: e.target.value })}
+                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-sm font-medium text-stone-700">Ghi chú / Mô tả</label>
+            <textarea
+              rows={2}
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              placeholder="VD: VAT: KCT"
+              className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+            />
+          </div>
+
+          <label className="flex items-center gap-2 text-sm text-stone-700">
+            <input
+              type="checkbox"
+              checked={form.is_active}
+              onChange={(e) => setForm({ ...form, is_active: e.target.checked })}
+              className="h-4 w-4 rounded border-stone-300 text-emerald-700 focus:ring-emerald-600"
+            />
+            Đang áp dụng tại phòng khám
+          </label>
+
+          <div className="flex justify-end gap-2.5 border-t border-stone-200 pt-4">
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="rounded-xl border border-stone-200 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-xl bg-emerald-700 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+            >
+              {saving ? 'Đang lưu...' : editing ? 'Lưu thay đổi' : 'Thêm dịch vụ'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  )
+}

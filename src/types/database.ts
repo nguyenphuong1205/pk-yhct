@@ -1,0 +1,606 @@
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[]
+
+export type Database = {
+  __InternalSupabase: {
+    PostgrestVersion: '17.1'
+  }
+  public: {
+    Tables: {
+      clinics: {
+        Row: {
+          address: string | null
+          code: string
+          created_at: string
+          id: number
+          is_active: boolean
+          logo_url: string | null
+          name: string
+          phone: string | null
+          updated_at: string
+        }
+        Insert: {
+          address?: string | null
+          code: string
+          created_at?: string
+          id?: never
+          is_active?: boolean
+          logo_url?: string | null
+          name: string
+          phone?: string | null
+          updated_at?: string
+        }
+        Update: {
+          address?: string | null
+          code?: string
+          created_at?: string
+          id?: never
+          is_active?: boolean
+          logo_url?: string | null
+          name?: string
+          phone?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      appointments: {
+        Row: {
+          appointment_at: string
+          created_at: string
+          id: number
+          notes: string | null
+          patient_id: number
+          reason: string | null
+          status: string
+          updated_at: string
+          user_id: string
+          visit_type: string
+        }
+        Insert: {
+          appointment_at: string
+          created_at?: string
+          id?: never
+          notes?: string | null
+          patient_id: number
+          reason?: string | null
+          status?: string
+          updated_at?: string
+          user_id?: string
+          visit_type: string
+        }
+        Update: {
+          appointment_at?: string
+          created_at?: string
+          id?: never
+          notes?: string | null
+          patient_id?: number
+          reason?: string | null
+          status?: string
+          updated_at?: string
+          user_id?: string
+          visit_type?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'appointments_patient_id_fkey'
+            columns: ['patient_id']
+            isOneToOne: false
+            referencedRelation: 'patients'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      herbs: {
+        Row: {
+          category: string
+          created_at: string
+          dosage_form: string | null
+          id: number
+          inventory_type: string
+          manufacturer: string | null
+          min_stock: number
+          name: string
+          notes: string | null
+          stock_quantity: number
+          taste_nature: string | null
+          unit: string
+          unit_price: number
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          category: string
+          created_at?: string
+          dosage_form?: string | null
+          id?: never
+          inventory_type?: string
+          manufacturer?: string | null
+          min_stock?: number
+          name: string
+          notes?: string | null
+          stock_quantity?: number
+          taste_nature?: string | null
+          unit?: string
+          unit_price?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Update: {
+          category?: string
+          created_at?: string
+          dosage_form?: string | null
+          id?: never
+          inventory_type?: string
+          manufacturer?: string | null
+          min_stock?: number
+          name?: string
+          notes?: string | null
+          stock_quantity?: number
+          taste_nature?: string | null
+          unit?: string
+          unit_price?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      medical_records: {
+        Row: {
+          appointment_id: number | null
+          consultation_fee: number
+          created_at: string
+          dosage_days: number
+          formula_name: string | null
+          id: number
+          notes: string | null
+          patient_id: number
+          payment_method: string
+          payment_status: string
+          symptoms: string | null
+          tcm_diagnosis: string | null
+          tongue_pulse: string | null
+          total_amount: number
+          treatment_principle: string | null
+          updated_at: string
+          usage_instructions: string | null
+          user_id: string
+          visit_date: string
+        }
+        Insert: {
+          appointment_id?: number | null
+          consultation_fee?: number
+          created_at?: string
+          dosage_days?: number
+          formula_name?: string | null
+          id?: never
+          notes?: string | null
+          patient_id: number
+          payment_method?: string
+          payment_status?: string
+          symptoms?: string | null
+          tcm_diagnosis?: string | null
+          tongue_pulse?: string | null
+          total_amount?: number
+          treatment_principle?: string | null
+          updated_at?: string
+          usage_instructions?: string | null
+          user_id?: string
+          visit_date?: string
+        }
+        Update: {
+          appointment_id?: number | null
+          consultation_fee?: number
+          created_at?: string
+          dosage_days?: number
+          formula_name?: string | null
+          id?: never
+          notes?: string | null
+          patient_id?: number
+          payment_method?: string
+          payment_status?: string
+          symptoms?: string | null
+          tcm_diagnosis?: string | null
+          tongue_pulse?: string | null
+          total_amount?: number
+          treatment_principle?: string | null
+          updated_at?: string
+          usage_instructions?: string | null
+          user_id?: string
+          visit_date?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'medical_records_appointment_id_fkey'
+            columns: ['appointment_id']
+            isOneToOne: false
+            referencedRelation: 'appointments'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'medical_records_patient_id_fkey'
+            columns: ['patient_id']
+            isOneToOne: false
+            referencedRelation: 'patients'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      patients: {
+        Row: {
+          address: string | null
+          cccd: string | null
+          constitution: string
+          created_at: string
+          date_of_birth: string | null
+          full_name: string
+          gender: string
+          id: number
+          medical_history: string | null
+          notes: string | null
+          patient_code: string
+          phone: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          address?: string | null
+          cccd?: string | null
+          constitution?: string
+          created_at?: string
+          date_of_birth?: string | null
+          full_name: string
+          gender: string
+          id?: never
+          medical_history?: string | null
+          notes?: string | null
+          patient_code: string
+          phone?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Update: {
+          address?: string | null
+          cccd?: string | null
+          constitution?: string
+          created_at?: string
+          date_of_birth?: string | null
+          full_name?: string
+          gender?: string
+          id?: never
+          medical_history?: string | null
+          notes?: string | null
+          patient_code?: string
+          phone?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      prescription_items: {
+        Row: {
+          created_at: string
+          dosage_grams: number
+          herb_id: number | null
+          herb_name: string
+          id: number
+          medical_record_id: number
+          notes: string | null
+          unit_price: number
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          dosage_grams: number
+          herb_id?: number | null
+          herb_name: string
+          id?: never
+          medical_record_id: number
+          notes?: string | null
+          unit_price?: number
+          user_id?: string
+        }
+        Update: {
+          created_at?: string
+          dosage_grams?: number
+          herb_id?: number | null
+          herb_name?: string
+          id?: never
+          medical_record_id?: number
+          notes?: string | null
+          unit_price?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'prescription_items_herb_id_fkey'
+            columns: ['herb_id']
+            isOneToOne: false
+            referencedRelation: 'herbs'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'prescription_items_medical_record_id_fkey'
+            columns: ['medical_record_id']
+            isOneToOne: false
+            referencedRelation: 'medical_records'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      profiles: {
+        Row: {
+          clinic_id: number | null
+          clinic_name: string
+          created_at: string
+          full_name: string
+          id: string
+          phone: string | null
+          role: string
+          specialty: string
+          updated_at: string
+        }
+        Insert: {
+          clinic_id?: number | null
+          clinic_name?: string
+          created_at?: string
+          full_name?: string
+          id: string
+          phone?: string | null
+          role?: string
+          specialty?: string
+          updated_at?: string
+        }
+        Update: {
+          clinic_id?: number | null
+          clinic_name?: string
+          created_at?: string
+          full_name?: string
+          id?: string
+          phone?: string | null
+          role?: string
+          specialty?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'profiles_clinic_id_fkey'
+            columns: ['clinic_id']
+            isOneToOne: false
+            referencedRelation: 'clinics'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      record_treatments: {
+        Row: {
+          created_at: string
+          id: number
+          medical_record_id: number
+          notes: string | null
+          sessions: number
+          treatment_id: number | null
+          treatment_name: string
+          unit_price: number
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: never
+          medical_record_id: number
+          notes?: string | null
+          sessions?: number
+          treatment_id?: number | null
+          treatment_name: string
+          unit_price?: number
+          user_id?: string
+        }
+        Update: {
+          created_at?: string
+          id?: never
+          medical_record_id?: number
+          notes?: string | null
+          sessions?: number
+          treatment_id?: number | null
+          treatment_name?: string
+          unit_price?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'record_treatments_medical_record_id_fkey'
+            columns: ['medical_record_id']
+            isOneToOne: false
+            referencedRelation: 'medical_records'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'record_treatments_treatment_id_fkey'
+            columns: ['treatment_id']
+            isOneToOne: false
+            referencedRelation: 'treatments'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      treatments: {
+        Row: {
+          category: string
+          created_at: string
+          description: string | null
+          duration_minutes: number
+          id: number
+          is_active: boolean
+          name: string
+          price: number
+          service_code: string | null
+          service_type: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          category?: string
+          created_at?: string
+          description?: string | null
+          duration_minutes?: number
+          id?: never
+          is_active?: boolean
+          name: string
+          price?: number
+          service_code?: string | null
+          service_type?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Update: {
+          category?: string
+          created_at?: string
+          description?: string | null
+          duration_minutes?: number
+          id?: never
+          is_active?: boolean
+          name?: string
+          price?: number
+          service_code?: string | null
+          service_type?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      pill_prescription_items: {
+        Row: {
+          created_at: string
+          herb_id: number | null
+          id: number
+          medical_record_id: number
+          medicine_name: string
+          quantity: string
+          unit_price: number
+          usage_instructions: string | null
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          herb_id?: number | null
+          id?: never
+          medical_record_id: number
+          medicine_name: string
+          quantity: string
+          unit_price?: number
+          usage_instructions?: string | null
+          user_id?: string
+        }
+        Update: {
+          created_at?: string
+          herb_id?: number | null
+          id?: never
+          medical_record_id?: number
+          medicine_name?: string
+          quantity?: string
+          unit_price?: number
+          usage_instructions?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'pill_prescription_items_herb_id_fkey'
+            columns: ['herb_id']
+            isOneToOne: false
+            referencedRelation: 'herbs'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'pill_prescription_items_medical_record_id_fkey'
+            columns: ['medical_record_id']
+            isOneToOne: false
+            referencedRelation: 'medical_records'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      record_medical_supplies: {
+        Row: {
+          created_at: string
+          herb_id: number | null
+          id: number
+          medical_record_id: number
+          notes: string | null
+          quantity: number
+          supply_name: string
+          unit: string
+          unit_price: number
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          herb_id?: number | null
+          id?: never
+          medical_record_id: number
+          notes?: string | null
+          quantity?: number
+          supply_name: string
+          unit?: string
+          unit_price?: number
+          user_id?: string
+        }
+        Update: {
+          created_at?: string
+          herb_id?: number | null
+          id?: never
+          medical_record_id?: number
+          notes?: string | null
+          quantity?: number
+          supply_name?: string
+          unit?: string
+          unit_price?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'record_medical_supplies_herb_id_fkey'
+            columns: ['herb_id']
+            isOneToOne: false
+            referencedRelation: 'herbs'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'record_medical_supplies_medical_record_id_fkey'
+            columns: ['medical_record_id']
+            isOneToOne: false
+            referencedRelation: 'medical_records'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+    }
+    Views: {
+      [_ in never]: never
+    }
+    Functions: {
+      [_ in never]: never
+    }
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
+  }
+}
+
+export type Clinic = Database['public']['Tables']['clinics']['Row']
+export type Profile = Database['public']['Tables']['profiles']['Row']
+export type Patient = Database['public']['Tables']['patients']['Row']
+export type Appointment = Database['public']['Tables']['appointments']['Row']
+export type Herb = Database['public']['Tables']['herbs']['Row']
+export type Treatment = Database['public']['Tables']['treatments']['Row']
+export type MedicalRecord = Database['public']['Tables']['medical_records']['Row']
+export type PrescriptionItem = Database['public']['Tables']['prescription_items']['Row']
+export type PillPrescriptionItem = Database['public']['Tables']['pill_prescription_items']['Row']
+export type RecordMedicalSupply = Database['public']['Tables']['record_medical_supplies']['Row']
+export type RecordTreatment = Database['public']['Tables']['record_treatments']['Row']
