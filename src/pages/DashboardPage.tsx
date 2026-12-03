@@ -175,7 +175,7 @@ export function DashboardPage({
             className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-emerald-900 shadow-xs transition hover:bg-emerald-50"
           >
             <ClipboardList className="h-4 w-4" />
-            Lập phiếu khám mới
+            Lập phiếu chỉ định mới
           </button>
           <button
             type="button"
@@ -201,7 +201,7 @@ export function DashboardPage({
               </h3>
               <p className="mt-0.5 text-sm text-emerald-800">
                 Nhấn nút bên cạnh để nạp nhanh bệnh nhân, lịch hẹn, kho 10 vị thuốc Đông y, dịch vụ
-                châm cứu và phiếu khám mẫu vào tài khoản của bạn.
+                châm cứu và phiếu chỉ định mẫu vào tài khoản của bạn.
               </p>
             </div>
           </div>
@@ -263,7 +263,7 @@ export function DashboardPage({
           className="group rounded-2xl bg-white p-5 text-left shadow-xs ring-1 ring-stone-200/80 transition hover:ring-teal-300"
         >
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-stone-500">Phiếu khám tháng này</span>
+            <span className="text-sm font-medium text-stone-500">Phiếu chỉ định tháng này</span>
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
               <ClipboardList className="h-5 w-5" />
             </span>
@@ -272,7 +272,7 @@ export function DashboardPage({
             {loading ? '—' : counts.monthRecords}
           </p>
           <p className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-teal-700 group-hover:underline">
-            Xem đơn thuốc & phiếu khám <ArrowRight className="h-3.5 w-3.5" />
+            Xem đơn thuốc & phiếu chỉ định <ArrowRight className="h-3.5 w-3.5" />
           </p>
         </button>
 
@@ -367,7 +367,7 @@ export function DashboardPage({
                       onClick={() => onStartExamFromAppointment(appt.patient_id, appt.id)}
                       className="rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
                     >
-                      Lập phiếu khám
+                      Lập phiếu chỉ định
                     </button>
                   </div>
                 </div>
@@ -436,7 +436,7 @@ export function DashboardPage({
       <section className="rounded-2xl bg-white p-5 shadow-xs ring-1 ring-stone-200/80">
         <div className="mb-4 flex items-center justify-between gap-2">
           <div>
-            <h3 className="text-base font-bold text-stone-900">Phiếu khám & đơn thuốc gần đây</h3>
+            <h3 className="text-base font-bold text-stone-900">Phiếu chỉ định & đơn thuốc gần đây</h3>
             <p className="text-xs text-stone-500">Theo dõi biện chứng YHCT và trạng thái thanh toán</p>
           </div>
           <button
@@ -452,7 +452,7 @@ export function DashboardPage({
           <div className="h-24 animate-pulse rounded-xl bg-stone-100" />
         ) : recentRecords.length === 0 ? (
           <div className="rounded-xl border border-dashed border-stone-200 py-8 text-center text-sm text-stone-500">
-            Chưa có phiếu khám nào được lập.
+            Chưa có phiếu chỉ định nào được lập.
           </div>
         ) : (
           <div className="overflow-x-auto">

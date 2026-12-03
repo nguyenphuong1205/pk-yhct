@@ -14,6 +14,16 @@
   display: none;
 }
 
+@page prescription-a5 {
+  size: A5 portrait;
+  margin: 8mm;
+}
+
+@page invoice-a4 {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
 @media print {
   .no-print {
     display: none !important;
@@ -29,5 +39,21 @@
     color: #1c1917 !important;
     padding: 0 !important;
     margin: 0 !important;
+  }
+
+  .print-a5-sheet {
+    page: prescription-a5;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .print-a4-sheet {
+    page: invoice-a4;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
 }

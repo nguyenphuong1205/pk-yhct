@@ -445,7 +445,7 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
           <div>
             <h2 className="text-base font-bold text-stone-900">Thông tin Phòng khám &amp; Hồ sơ</h2>
             <p className="text-xs text-stone-500">
-              Chọn cơ sở phòng khám áp dụng cho thanh điều hướng và mẫu in phiếu khám / đơn thuốc
+              Chọn cơ sở phòng khám áp dụng cho thanh điều hướng và mẫu in phiếu chỉ định / đơn thuốc
             </p>
           </div>
         </div>
@@ -895,7 +895,7 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
             <div>
               <h2 className="text-base font-bold text-stone-900">Quản lý người dùng phòng khám</h2>
               <p className="text-xs text-stone-500">
-                Các tài khoản trong cùng phòng khám dùng chung toàn bộ dữ liệu bệnh nhân, phiếu khám
+                Các tài khoản trong cùng phòng khám dùng chung toàn bộ dữ liệu bệnh nhân, phiếu chỉ định
                 và kho thuốc
               </p>
             </div>
@@ -1007,7 +1007,7 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
           <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200/70 bg-emerald-50/60 px-4 py-3 text-xs text-emerald-900">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
             <span>
-              Toàn bộ bệnh nhân, lịch hẹn, phiếu khám và kho dược liệu được đồng bộ dùng chung trong
+              Toàn bộ bệnh nhân, lịch hẹn, phiếu chỉ định và kho dược liệu được đồng bộ dùng chung trong
               cùng phòng khám và bảo vệ bằng Row Level Security (RLS) trên Supabase.
             </span>
           </div>

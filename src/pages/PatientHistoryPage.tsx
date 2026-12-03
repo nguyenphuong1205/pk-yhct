@@ -314,7 +314,7 @@ export function PatientHistoryPage({
                   className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 sm:text-sm"
                 >
                   <Plus className="h-4 w-4" />
-                  Lập phiếu khám
+                  Lập phiếu chỉ định
                 </button>
               </div>
 
@@ -402,7 +402,7 @@ export function PatientHistoryPage({
                     Bệnh nhân chưa có lịch sử khám bệnh
                   </p>
                   <p className="mt-1 text-xs text-stone-500">
-                    Nhấn &quot;Lập phiếu khám&quot; ở trên để tạo phiếu khám đầu tiên cho bệnh nhân
+                    Nhấn &quot;Lập phiếu chỉ định&quot; ở trên để tạo phiếu chỉ định đầu tiên cho bệnh nhân
                     này.
                   </p>
                 </div>

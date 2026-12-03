@@ -18,7 +18,8 @@ import {
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { Modal } from '../components/Modal'
-import { formatCurrency, formatDate } from '../lib/format'
+import { PatientSearchSelect } from '../components/PatientSearchSelect'
+import { compareVi, formatCurrency, formatDate } from '../lib/format'
 import {
   INVOICE_PAYMENT_METHODS,
   INVOICE_TYPES,
@@ -328,6 +329,7 @@ export function InvoicesPage({
   const { user, clinic, isManager } = useAuth()
   const [invoices, setInvoices] = useState<InvoiceWithItems[]>([])
   const [settings, setSettings] = useState<ClinicInvoiceSettings | null>(null)
+  const [patients, setPatients] = useState<Patient[]>([])
   const [records, setRecords] = useState<SourceRecord[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -361,13 +363,14 @@ export function InvoicesPage({
 
   const loadAll = useCallback(async () => {
     setLoading(true)
-    const [invRes, setRes, recRes] = await Promise.all([
+    const [invRes, setRes, patRes, recRes] = await Promise.all([
       supabase
         .from('invoices')
         .select('*, invoice_items(*)')
         .order('issued_at', { ascending: false })
         .order('id', { ascending: false }),
       supabase.from('clinic_invoice_settings').select('*').maybeSingle(),
+      supabase.from('patients').select('*'),
       supabase
         .from('medical_records')
         .select(
@@ -385,6 +388,9 @@ export function InvoicesPage({
     if (!setRes.error && setRes.data) {
       setSettings(setRes.data)
     }
+    if (!patRes.error && patRes.data) {
+      setPatients([...patRes.data].sort((a, b) => compareVi(b.patient_code, a.patient_code)))
+    }
     if (!recRes.error && recRes.data) {
       setRecords((recRes.data as unknown as SourceRecord[]) ?? [])
     }
@@ -395,12 +401,23 @@ export function InvoicesPage({
     void loadAll()
   }, [loadAll])
 
-  // Clean print portal lifecycle
+  // Clean A4 print portal lifecycle
   useEffect(() => {
     if (!printInvoice) return
     document.body.classList.add('printing-prescription')
-    const handleAfterPrint = () => {
+
+    const pageStyle = document.createElement('style')
+    pageStyle.id = 'dynamic-print-page-size'
+    pageStyle.textContent = '@page { size: A4 portrait; margin: 10mm; }'
+    document.head.appendChild(pageStyle)
+
+    const cleanup = () => {
       document.body.classList.remove('printing-prescription')
+      pageStyle.remove()
+    }
+
+    const handleAfterPrint = () => {
+      cleanup()
       setPrintInvoice(null)
     }
     window.addEventListener('afterprint', handleAfterPrint)
@@ -411,7 +428,7 @@ export function InvoicesPage({
     return () => {
       window.clearTimeout(timer)
       window.removeEventListener('afterprint', handleAfterPrint)
-      document.body.classList.remove('printing-prescription')
+      cleanup()
     }
   }, [printInvoice])
 
@@ -491,6 +508,7 @@ export function InvoicesPage({
 
   const populateFromRecord = useCallback(
     (rec: SourceRecord, invType: '2C' | '1C', defVat: string) => {
+      const patientFallback = patients.find((p) => p.id === rec.patient_id) ?? null
       setSelectedRecordId(String(rec.id))
       setInvoiceType(invType)
       setInvoiceSeries(
@@ -500,20 +518,54 @@ export function InvoicesPage({
         rec.payment_method === 'Chuyển khoản' ? 'Chuyển khoản' : 'Tiền mặt'
       )
       setBuyerForm({
-        patient_id: rec.patients?.id ?? rec.patient_id,
-        buyer_name: rec.patients?.full_name || 'KHÁCH LẺ',
+        patient_id: rec.patients?.id ?? patientFallback?.id ?? rec.patient_id,
+        buyer_name: (rec.patients?.full_name || patientFallback?.full_name || 'KHÁCH LẺ').toUpperCase(),
         buyer_company: '',
         buyer_tax_code: '',
-        buyer_cccd: rec.patients?.cccd || '',
-        buyer_address: rec.patients?.address || '',
-        buyer_phone: rec.patients?.phone || '',
+        buyer_cccd: rec.patients?.cccd || patientFallback?.cccd || '',
+        buyer_address: rec.patients?.address || patientFallback?.address || '',
+        buyer_phone: rec.patients?.phone || patientFallback?.phone || '',
         buyer_email: '',
         notes: rec.tcm_diagnosis ? `Chẩn đoán: ${rec.tcm_diagnosis}` : '',
       })
       setLines(buildLinesFromRecord(rec, defVat))
     },
-    [buildLinesFromRecord, settings?.invoice_series]
+    [buildLinesFromRecord, patients, settings?.invoice_series]
   )
+
+  const handleSelectPatientForBuyer = (patientIdStr: string) => {
+    if (!patientIdStr) {
+      setBuyerForm((prev) => ({ ...prev, patient_id: null }))
+      return
+    }
+    const found = patients.find((p) => String(p.id) === patientIdStr)
+    if (!found) return
+    setBuyerForm((prev) => ({
+      ...prev,
+      patient_id: found.id,
+      buyer_name: found.full_name.toUpperCase(),
+      buyer_cccd: found.cccd || '',
+      buyer_address: found.address || prev.buyer_address,
+      buyer_phone: found.phone || prev.buyer_phone,
+    }))
+  }
+
+  const handleBuyerNameChange = (rawValue: string) => {
+    const upper = rawValue.toUpperCase()
+    const normalized = upper.trim().toLowerCase()
+    const matched = normalized
+      ? patients.find((p) => p.full_name.trim().toLowerCase() === normalized)
+      : undefined
+
+    setBuyerForm((prev) => ({
+      ...prev,
+      buyer_name: upper,
+      patient_id: matched ? matched.id : prev.patient_id,
+      buyer_cccd: matched?.cccd && !prev.buyer_cccd ? matched.cccd : prev.buyer_cccd,
+      buyer_address: matched?.address && !prev.buyer_address ? matched.address : prev.buyer_address,
+      buyer_phone: matched?.phone && !prev.buyer_phone ? matched.phone : prev.buyer_phone,
+    }))
+  }
 
   const openCreateBlank = () => {
     const defType: '2C' | '1C' = settings?.invoice_type === '1C' ? '1C' : '2C'
@@ -556,7 +608,7 @@ export function InvoicesPage({
     if (existing) {
       setPreviewInvoice(existing)
       onNotify(
-        `Phiếu khám này đã có hóa đơn điện tử số ${existing.invoice_number} (${existing.invoice_series}).`
+        `Phiếu chỉ định này đã có hóa đơn điện tử số ${existing.invoice_number} (${existing.invoice_series}).`
       )
       onClearPrefill?.()
       return
@@ -982,7 +1034,7 @@ export function InvoicesPage({
             <p className="text-sm font-semibold text-stone-800">Chưa có hóa đơn điện tử nào</p>
             <p className="mt-1 text-xs text-stone-500">
               Nhấn &quot;Lập hóa đơn mới&quot; hoặc chọn &quot;Xuất HĐĐT&quot; trực tiếp từ phiếu
-              khám bệnh.
+              chỉ định.
             </p>
           </div>
         ) : (
@@ -1185,7 +1237,7 @@ export function InvoicesPage({
           <div className="grid grid-cols-1 gap-4 rounded-xl bg-stone-50 p-4 sm:grid-cols-3">
             <div className="sm:col-span-3">
               <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-stone-600">
-                Lấy dữ liệu từ Phiếu khám bệnh (tùy chọn)
+                Lấy dữ liệu từ Phiếu chỉ định (tùy chọn)
               </label>
               <select
                 value={selectedRecordId}
@@ -1193,12 +1245,18 @@ export function InvoicesPage({
                 className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
               >
                 <option value="">-- Nhập hóa đơn lẻ thủ công --</option>
-                {records.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {formatDate(r.visit_date)} — {r.patients?.patient_code}{' '}
-                    {r.patients?.full_name} ({formatCurrency(r.total_amount)})
-                  </option>
-                ))}
+                {records.map((r) => {
+                  const existingInv = invoices.find(
+                    (inv) => inv.medical_record_id === r.id && inv.status !== 'Đã hủy'
+                  )
+                  return (
+                    <option key={r.id} value={r.id} disabled={Boolean(existingInv)}>
+                      {formatDate(r.visit_date)} — {r.patients?.patient_code}{' '}
+                      {r.patients?.full_name} ({formatCurrency(r.total_amount)})
+                      {existingInv ? ` — [Đã xuất HĐ ${existingInv.invoice_number}]` : ''}
+                    </option>
+                  )
+                })}
               </select>
             </div>
 
@@ -1254,6 +1312,19 @@ export function InvoicesPage({
           {/* Buyer Details */}
           <div className="space-y-3">
             <h3 className="text-sm font-bold text-stone-900">1. Thông tin người mua hàng</h3>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-stone-700">
+                Chọn nhanh bệnh nhân (tự điền Họ tên, Số CCCD, SĐT, Địa chỉ)
+              </label>
+              <PatientSearchSelect
+                patients={patients}
+                value={buyerForm.patient_id ? String(buyerForm.patient_id) : ''}
+                onChange={handleSelectPatientForBuyer}
+                placeholder="Tìm bệnh nhân theo tên, mã BN, SĐT hoặc số CCCD..."
+              />
+            </div>
+
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-stone-700">
@@ -1263,9 +1334,7 @@ export function InvoicesPage({
                   type="text"
                   required
                   value={buyerForm.buyer_name}
-                  onChange={(e) =>
-                    setBuyerForm({ ...buyerForm, buyer_name: e.target.value.toUpperCase() })
-                  }
+                  onChange={(e) => handleBuyerNameChange(e.target.value)}
                   placeholder="NGUYỄN VĂN A"
                   className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm uppercase outline-none focus:border-emerald-600"
                 />
@@ -1578,7 +1647,7 @@ export function InvoicesPage({
       {/* Dedicated A4 Print Portal */}
       {printInvoice &&
         createPortal(
-          <div className="print-prescription-portal">
+          <div className="print-prescription-portal print-a4-sheet">
             <InvoicePrintDocument invoice={printInvoice} logoUrl={logoUrl} />
           </div>,
           document.body

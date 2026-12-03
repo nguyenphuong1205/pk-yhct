@@ -172,7 +172,7 @@ export function PatientsPage({ onNotify }: PatientsPageProps) {
       return
     }
     const confirmed = window.confirm(
-      `Bạn có chắc muốn xóa bệnh nhân "${patient.full_name}" (${patient.patient_code})? Toàn bộ lịch hẹn và phiếu khám liên quan cũng sẽ bị xóa.`
+      `Bạn có chắc muốn xóa bệnh nhân "${patient.full_name}" (${patient.patient_code})? Toàn bộ lịch hẹn và phiếu chỉ định liên quan cũng sẽ bị xóa.`
     )
     if (!confirmed) return
 
@@ -614,7 +614,7 @@ export function PatientsPage({ onNotify }: PatientsPageProps) {
                 <div className="h-20 animate-pulse rounded-xl bg-stone-100" />
               ) : detailRecords.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-stone-200 py-6 text-center text-sm text-stone-500">
-                  Bệnh nhân chưa có phiếu khám nào.
+                  Bệnh nhân chưa có phiếu chỉ định nào.
                 </p>
               ) : (
                 <div className="space-y-3">
@@ -625,7 +625,7 @@ export function PatientsPage({ onNotify }: PatientsPageProps) {
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-semibold text-stone-900">
-                          {rec.tcm_diagnosis || 'Phiếu khám & trị liệu'}
+                          {rec.tcm_diagnosis || 'Phiếu chỉ định & trị liệu'}
                         </span>
                         <span className="text-xs text-stone-500">{formatDateTime(rec.visit_date)}</span>
                       </div>
