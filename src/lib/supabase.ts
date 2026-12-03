@@ -11,3 +11,17 @@ if (!supabaseUrl || !supabaseKey) {
 }
 
 export const supabase = createClient<Database>(supabaseUrl, supabaseKey)
+
+/**
+ * Isolated client that never persists or overrides the current browser session.
+ * Used when a clinic manager creates a new staff account from Settings.
+ */
+export function createEphemeralAuthClient() {
+  return createClient<Database>(supabaseUrl, supabaseKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  })
+}

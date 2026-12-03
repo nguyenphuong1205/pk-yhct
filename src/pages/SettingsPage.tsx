@@ -1,13 +1,31 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Building2, LogOut, MapPin, Save, ShieldCheck, User } from 'lucide-react'
-import { supabase } from '../lib/supabase'
+import {
+  Building2,
+  Eye,
+  EyeOff,
+  LogOut,
+  MapPin,
+  Save,
+  ShieldCheck,
+  User,
+  UserPlus,
+  Users,
+} from 'lucide-react'
+import { createEphemeralAuthClient, supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
-import { STAFF_ROLES } from '../lib/format'
-import type { Clinic } from '../types/database'
+import { Modal } from '../components/Modal'
+import { STAFF_ROLES, compareVi, translateAuthError } from '../lib/format'
+import type { Clinic, Profile } from '../types/database'
 
 interface SettingsPageProps {
   onNotify: (message: string, type?: 'success' | 'error') => void
+}
+
+const ROLE_BADGE: Record<string, string> = {
+  'Quản lý': 'bg-amber-50 text-amber-800 ring-amber-200',
+  'Bác sĩ': 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+  'Y sĩ': 'bg-sky-50 text-sky-800 ring-sky-200',
 }
 
 export function SettingsPage({ onNotify }: SettingsPageProps) {
@@ -21,6 +39,32 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
   const [phone, setPhone] = useState('')
   const [saving, setSaving] = useState(false)
 
+  // Clinic staff management
+  const [staffList, setStaffList] = useState<Profile[]>([])
+  const [loadingStaff, setLoadingStaff] = useState(true)
+  const [createUserOpen, setCreateUserOpen] = useState(false)
+  const [creatingUser, setCreatingUser] = useState(false)
+  const [showNewPassword, setShowNewPassword] = useState(false)
+  const [newUserForm, setNewUserForm] = useState({
+    full_name: '',
+    role: 'Bác sĩ' as (typeof STAFF_ROLES)[number],
+    clinic_id: '',
+    specialty: 'Y học cổ truyền',
+    phone: '',
+    email: '',
+    password: '',
+    confirmPassword: '',
+  })
+
+  const loadStaff = useCallback(async () => {
+    setLoadingStaff(true)
+    const { data, error } = await supabase.from('profiles').select('*')
+    if (!error) {
+      setStaffList([...(data ?? [])].sort((a, b) => compareVi(a.full_name, b.full_name)))
+    }
+    setLoadingStaff(false)
+  }, [])
+
   useEffect(() => {
     let active = true
     supabase
@@ -33,10 +77,11 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
         setClinics(data ?? [])
         setLoadingClinics(false)
       })
+    void loadStaff()
     return () => {
       active = false
     }
-  }, [])
+  }, [loadStaff])
 
   useEffect(() => {
     if (!profile) return
@@ -53,6 +98,8 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
     }
   }, [profile, clinics])
 
+  const isManager = profile?.role === 'Quản lý'
+  const isClinicLocked = Boolean(profile?.clinic_id)
   const selectedClinic = clinics.find((c) => String(c.id) === selectedClinicId) ?? null
 
   const handleClinicChange = (nextId: string) => {
@@ -72,20 +119,27 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
     }
     setSaving(true)
     try {
+      const effectiveClinicId = profile?.clinic_id ?? selectedClinic.id
+      const effectiveClinic =
+        clinics.find((c) => c.id === effectiveClinicId) ?? selectedClinic
+      const effectiveRole = isManager ? role : profile?.role || role
+
       const { error } = await supabase.from('profiles').upsert(
         {
           id: user.id,
+          email: user.email ?? null,
           full_name: fullName.trim() || 'Bác sĩ YHCT',
-          role,
+          role: effectiveRole,
           specialty: specialty.trim() || 'Bác sĩ Y học cổ truyền',
-          clinic_id: selectedClinic.id,
-          clinic_name: selectedClinic.name,
-          phone: phone.trim() || selectedClinic.phone || null,
+          clinic_id: effectiveClinic.id,
+          clinic_name: effectiveClinic.name,
+          phone: phone.trim() || effectiveClinic.phone || null,
         },
         { onConflict: 'id' }
       )
       if (error) throw error
       await refreshProfile()
+      await loadStaff()
       onNotify('Đã lưu thông tin phòng khám thành công.')
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Không thể lưu cài đặt.', 'error')
@@ -94,15 +148,113 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
     }
   }
 
+  const openCreateUserModal = () => {
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền tạo người dùng mới.', 'error')
+      return
+    }
+    const defaultClinicId = selectedClinicId || (clinics[0] ? String(clinics[0].id) : '')
+    setNewUserForm({
+      full_name: '',
+      role: 'Bác sĩ',
+      clinic_id: defaultClinicId,
+      specialty: 'Y học cổ truyền',
+      phone: '',
+      email: '',
+      password: '',
+      confirmPassword: '',
+    })
+    setShowNewPassword(false)
+    setCreateUserOpen(true)
+  }
+
+  const handleCreateUser = async (e: FormEvent) => {
+    e.preventDefault()
+
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền tạo người dùng mới.', 'error')
+      return
+    }
+
+    const targetClinic = clinics.find((c) => String(c.id) === newUserForm.clinic_id)
+    if (!newUserForm.full_name.trim()) {
+      onNotify('Vui lòng nhập họ và tên người dùng.', 'error')
+      return
+    }
+    if (!targetClinic) {
+      onNotify('Vui lòng chọn phòng khám.', 'error')
+      return
+    }
+    if (!newUserForm.email.trim()) {
+      onNotify('Vui lòng nhập email đăng nhập.', 'error')
+      return
+    }
+    if (newUserForm.password.length < 6) {
+      onNotify('Mật khẩu phải có ít nhất 6 ký tự.', 'error')
+      return
+    }
+    if (newUserForm.password !== newUserForm.confirmPassword) {
+      onNotify('Mật khẩu xác nhận không khớp.', 'error')
+      return
+    }
+
+    setCreatingUser(true)
+    try {
+      const ephemeralClient = createEphemeralAuthClient()
+      const { data, error } = await ephemeralClient.auth.signUp({
+        email: newUserForm.email.trim(),
+        password: newUserForm.password,
+        options: {
+          data: {
+            full_name: newUserForm.full_name.trim(),
+            role: newUserForm.role,
+            specialty: newUserForm.specialty.trim() || 'Y học cổ truyền',
+            phone: newUserForm.phone.trim() || null,
+            clinic_id: targetClinic.id,
+            clinic_name: targetClinic.name,
+          },
+        },
+      })
+
+      if (error) throw error
+
+      // Clear ephemeral in-memory session if auto-confirmed
+      if (data.session) {
+        await ephemeralClient.auth.signOut()
+      }
+
+      setCreateUserOpen(false)
+      await loadStaff()
+
+      if (data.session) {
+        onNotify(
+          `Đã tạo tài khoản "${newUserForm.full_name.trim()}" (${newUserForm.email.trim()}) thành công! Người dùng có thể đăng nhập ngay.`
+        )
+      } else {
+        onNotify(
+          `Đã tạo tài khoản "${newUserForm.full_name.trim()}". Người dùng cần xác nhận email (${newUserForm.email.trim()}) trước khi đăng nhập.`
+        )
+      }
+    } catch (err) {
+      onNotify(
+        translateAuthError(err instanceof Error ? err.message : 'Không thể tạo tài khoản mới.'),
+        'error'
+      )
+    } finally {
+      setCreatingUser(false)
+    }
+  }
+
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
+    <div className="mx-auto max-w-3xl space-y-6">
+      {/* Clinic & Personal Profile Settings */}
       <section className="rounded-2xl bg-white p-6 shadow-xs ring-1 ring-stone-200/80">
         <div className="mb-5 flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
             <Building2 className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-stone-900">Thông tin Phòng khám & Bác sĩ</h2>
+            <h2 className="text-base font-bold text-stone-900">Thông tin Phòng khám &amp; Hồ sơ</h2>
             <p className="text-xs text-stone-500">
               Chọn cơ sở phòng khám áp dụng cho thanh điều hướng và mẫu in phiếu khám / đơn thuốc
             </p>
@@ -116,10 +268,10 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
             </label>
             <select
               required
-              disabled={loadingClinics}
+              disabled={loadingClinics || isClinicLocked}
               value={selectedClinicId}
               onChange={(e) => handleClinicChange(e.target.value)}
-              className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm text-stone-900 outline-none focus:border-emerald-600 disabled:bg-stone-50"
+              className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm text-stone-900 outline-none focus:border-emerald-600 disabled:cursor-not-allowed disabled:bg-stone-50 disabled:text-stone-600"
             >
               {loadingClinics ? (
                 <option value="">Đang tải danh sách phòng khám...</option>
@@ -171,8 +323,9 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
               <label className="mb-1 block text-sm font-medium text-stone-700">Chức vụ</label>
               <select
                 value={role}
+                disabled={!isManager}
                 onChange={(e) => setRole(e.target.value)}
-                className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+                className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-emerald-600 disabled:cursor-not-allowed disabled:bg-stone-50 disabled:text-stone-600"
               >
                 {STAFF_ROLES.map((item) => (
                   <option key={item} value={item}>
@@ -180,6 +333,11 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
                   </option>
                 ))}
               </select>
+              {!isManager && (
+                <p className="mt-1 text-[11px] text-stone-400">
+                  Chỉ Quản lý mới có quyền thay đổi chức vụ.
+                </p>
+              )}
             </div>
           </div>
 
@@ -220,6 +378,91 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
         </form>
       </section>
 
+      {/* Clinic User Management */}
+      <section className="rounded-2xl bg-white p-6 shadow-xs ring-1 ring-stone-200/80">
+        <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+              <Users className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-stone-900">Quản lý người dùng phòng khám</h2>
+              <p className="text-xs text-stone-500">
+                Các tài khoản trong cùng phòng khám dùng chung toàn bộ dữ liệu bệnh nhân, phiếu khám
+                và kho thuốc
+              </p>
+            </div>
+          </div>
+          {isManager ? (
+            <button
+              type="button"
+              onClick={openCreateUserModal}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-800"
+            >
+              <UserPlus className="h-4 w-4" />
+              Tạo người dùng
+            </button>
+          ) : (
+            <span className="inline-flex shrink-0 items-center rounded-full bg-stone-100 px-3 py-1 text-xs font-medium text-stone-600">
+              Chỉ Quản lý được tạo tài khoản
+            </span>
+          )}
+        </div>
+
+        {loadingStaff ? (
+          <div className="space-y-2.5">
+            {[1, 2].map((i) => (
+              <div key={i} className="h-16 animate-pulse rounded-xl bg-stone-100" />
+            ))}
+          </div>
+        ) : staffList.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-stone-200 py-8 text-center text-sm text-stone-500">
+            Chưa có tài khoản nhân sự nào.
+          </div>
+        ) : (
+          <div className="divide-y divide-stone-100 rounded-xl border border-stone-200/80">
+            {staffList.map((member) => {
+              const isMe = member.id === user?.id
+              return (
+                <div
+                  key={member.id}
+                  className="flex flex-col justify-between gap-2 px-4 py-3.5 sm:flex-row sm:items-center"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-sm font-bold text-emerald-800">
+                      {(member.full_name || 'U').charAt(0).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-semibold text-stone-900">{member.full_name}</p>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${
+                            ROLE_BADGE[member.role] || ROLE_BADGE['Bác sĩ']
+                          }`}
+                        >
+                          {member.role}
+                        </span>
+                        {isMe && (
+                          <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600">
+                            Đang đăng nhập
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-stone-500">
+                        {member.email || '—'}
+                        {member.phone ? ` • ${member.phone}` : ''}
+                        {member.specialty ? ` • ${member.specialty}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Current Account Session */}
       <section className="rounded-2xl bg-white p-6 shadow-xs ring-1 ring-stone-200/80">
         <div className="mb-4 flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-stone-100 text-stone-700">
@@ -239,8 +482,8 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
           <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200/70 bg-emerald-50/60 px-4 py-3 text-xs text-emerald-900">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
             <span>
-              Toàn bộ bệnh nhân, lịch hẹn, phiếu khám và kho dược liệu đều được bảo vệ bằng Row
-              Level Security (RLS) theo từng tài khoản bác sĩ.
+              Toàn bộ bệnh nhân, lịch hẹn, phiếu khám và kho dược liệu được đồng bộ dùng chung trong
+              cùng phòng khám và bảo vệ bằng Row Level Security (RLS) trên Supabase.
             </span>
           </div>
         </div>
@@ -256,6 +499,172 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
           </button>
         </div>
       </section>
+
+      {/* Create User Modal */}
+      <Modal
+        open={createUserOpen}
+        onClose={() => setCreateUserOpen(false)}
+        title="Tạo tài khoản người dùng mới"
+        subtitle="Tạo tài khoản đăng nhập mới cho Bác sĩ, Y sĩ hoặc Quản lý của phòng khám"
+        maxWidthClass="max-w-xl"
+      >
+        <form onSubmit={handleCreateUser} className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-stone-700">
+                Họ và tên <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={newUserForm.full_name}
+                onChange={(e) => setNewUserForm({ ...newUserForm, full_name: e.target.value })}
+                placeholder="Nguyễn Văn An"
+                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-stone-700">
+                Chức vụ <span className="text-rose-500">*</span>
+              </label>
+              <select
+                required
+                value={newUserForm.role}
+                onChange={(e) =>
+                  setNewUserForm({
+                    ...newUserForm,
+                    role: e.target.value as (typeof STAFF_ROLES)[number],
+                  })
+                }
+                className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+              >
+                {STAFF_ROLES.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-sm font-medium text-stone-700">
+              Phòng khám <span className="text-rose-500">*</span>
+            </label>
+            <select
+              required
+              disabled={isClinicLocked}
+              value={newUserForm.clinic_id}
+              onChange={(e) => setNewUserForm({ ...newUserForm, clinic_id: e.target.value })}
+              className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-emerald-600 disabled:cursor-not-allowed disabled:bg-stone-50 disabled:text-stone-600"
+            >
+              {clinics.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-stone-700">Chuyên khoa</label>
+              <input
+                type="text"
+                value={newUserForm.specialty}
+                onChange={(e) => setNewUserForm({ ...newUserForm, specialty: e.target.value })}
+                placeholder="Y học cổ truyền"
+                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-stone-700">Số điện thoại</label>
+              <input
+                type="tel"
+                value={newUserForm.phone}
+                onChange={(e) => setNewUserForm({ ...newUserForm, phone: e.target.value })}
+                placeholder="09xx xxx xxx"
+                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-sm font-medium text-stone-700">
+              Email đăng nhập <span className="text-rose-500">*</span>
+            </label>
+            <input
+              type="email"
+              required
+              value={newUserForm.email}
+              onChange={(e) => setNewUserForm({ ...newUserForm, email: e.target.value })}
+              placeholder="nhanvien@phongkhamyhct.vn"
+              className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-stone-700">
+                Mật khẩu <span className="text-rose-500">*</span>
+              </label>
+              <div className="relative">
+                <input
+                  type={showNewPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={newUserForm.password}
+                  onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
+                  placeholder="Tối thiểu 6 ký tự"
+                  className="w-full rounded-xl border border-stone-200 py-2 pl-3.5 pr-10 text-sm outline-none focus:border-emerald-600"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPassword((prev) => !prev)}
+                  aria-label={showNewPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
+                >
+                  {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-stone-700">
+                Xác nhận mật khẩu <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type={showNewPassword ? 'text' : 'password'}
+                required
+                minLength={6}
+                value={newUserForm.confirmPassword}
+                onChange={(e) =>
+                  setNewUserForm({ ...newUserForm, confirmPassword: e.target.value })
+                }
+                placeholder="Nhập lại mật khẩu"
+                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2.5 border-t border-stone-200 pt-4">
+            <button
+              type="button"
+              onClick={() => setCreateUserOpen(false)}
+              className="rounded-xl border border-stone-200 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              disabled={creatingUser}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+            >
+              <UserPlus className="h-4 w-4" />
+              {creatingUser ? 'Đang tạo tài khoản...' : 'Tạo người dùng'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   )
 }

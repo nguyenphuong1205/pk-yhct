@@ -51,6 +51,7 @@ export type Database = {
       appointments: {
         Row: {
           appointment_at: string
+          clinic_id: number
           created_at: string
           id: number
           notes: string | null
@@ -63,6 +64,7 @@ export type Database = {
         }
         Insert: {
           appointment_at: string
+          clinic_id?: number
           created_at?: string
           id?: never
           notes?: string | null
@@ -75,6 +77,7 @@ export type Database = {
         }
         Update: {
           appointment_at?: string
+          clinic_id?: number
           created_at?: string
           id?: never
           notes?: string | null
@@ -98,6 +101,7 @@ export type Database = {
       herbs: {
         Row: {
           category: string
+          clinic_id: number
           created_at: string
           dosage_form: string | null
           id: number
@@ -115,6 +119,7 @@ export type Database = {
         }
         Insert: {
           category: string
+          clinic_id?: number
           created_at?: string
           dosage_form?: string | null
           id?: never
@@ -132,6 +137,7 @@ export type Database = {
         }
         Update: {
           category?: string
+          clinic_id?: number
           created_at?: string
           dosage_form?: string | null
           id?: never
@@ -152,6 +158,7 @@ export type Database = {
       medical_records: {
         Row: {
           appointment_id: number | null
+          clinic_id: number
           consultation_fee: number
           created_at: string
           dosage_days: number
@@ -173,6 +180,7 @@ export type Database = {
         }
         Insert: {
           appointment_id?: number | null
+          clinic_id?: number
           consultation_fee?: number
           created_at?: string
           dosage_days?: number
@@ -194,6 +202,7 @@ export type Database = {
         }
         Update: {
           appointment_id?: number | null
+          clinic_id?: number
           consultation_fee?: number
           created_at?: string
           dosage_days?: number
@@ -234,6 +243,7 @@ export type Database = {
         Row: {
           address: string | null
           cccd: string | null
+          clinic_id: number
           constitution: string
           created_at: string
           date_of_birth: string | null
@@ -250,6 +260,7 @@ export type Database = {
         Insert: {
           address?: string | null
           cccd?: string | null
+          clinic_id?: number
           constitution?: string
           created_at?: string
           date_of_birth?: string | null
@@ -266,6 +277,7 @@ export type Database = {
         Update: {
           address?: string | null
           cccd?: string | null
+          clinic_id?: number
           constitution?: string
           created_at?: string
           date_of_birth?: string | null
@@ -283,6 +295,7 @@ export type Database = {
       }
       prescription_items: {
         Row: {
+          clinic_id: number
           created_at: string
           dosage_grams: number
           herb_id: number | null
@@ -294,6 +307,7 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          clinic_id?: number
           created_at?: string
           dosage_grams: number
           herb_id?: number | null
@@ -305,6 +319,7 @@ export type Database = {
           user_id?: string
         }
         Update: {
+          clinic_id?: number
           created_at?: string
           dosage_grams?: number
           herb_id?: number | null
@@ -337,6 +352,7 @@ export type Database = {
           clinic_id: number | null
           clinic_name: string
           created_at: string
+          email: string | null
           full_name: string
           id: string
           phone: string | null
@@ -348,6 +364,7 @@ export type Database = {
           clinic_id?: number | null
           clinic_name?: string
           created_at?: string
+          email?: string | null
           full_name?: string
           id: string
           phone?: string | null
@@ -359,6 +376,7 @@ export type Database = {
           clinic_id?: number | null
           clinic_name?: string
           created_at?: string
+          email?: string | null
           full_name?: string
           id?: string
           phone?: string | null
@@ -378,6 +396,7 @@ export type Database = {
       }
       record_treatments: {
         Row: {
+          clinic_id: number
           created_at: string
           id: number
           medical_record_id: number
@@ -389,6 +408,7 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          clinic_id?: number
           created_at?: string
           id?: never
           medical_record_id: number
@@ -400,6 +420,7 @@ export type Database = {
           user_id?: string
         }
         Update: {
+          clinic_id?: number
           created_at?: string
           id?: never
           medical_record_id?: number
@@ -430,6 +451,7 @@ export type Database = {
       treatments: {
         Row: {
           category: string
+          clinic_id: number
           created_at: string
           description: string | null
           duration_minutes: number
@@ -444,6 +466,7 @@ export type Database = {
         }
         Insert: {
           category?: string
+          clinic_id?: number
           created_at?: string
           description?: string | null
           duration_minutes?: number
@@ -458,6 +481,7 @@ export type Database = {
         }
         Update: {
           category?: string
+          clinic_id?: number
           created_at?: string
           description?: string | null
           duration_minutes?: number
@@ -474,6 +498,7 @@ export type Database = {
       }
       pill_prescription_items: {
         Row: {
+          clinic_id: number
           created_at: string
           herb_id: number | null
           id: number
@@ -485,6 +510,7 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          clinic_id?: number
           created_at?: string
           herb_id?: number | null
           id?: never
@@ -496,6 +522,7 @@ export type Database = {
           user_id?: string
         }
         Update: {
+          clinic_id?: number
           created_at?: string
           herb_id?: number | null
           id?: never
@@ -525,6 +552,7 @@ export type Database = {
       }
       record_medical_supplies: {
         Row: {
+          clinic_id: number
           created_at: string
           herb_id: number | null
           id: number
@@ -537,6 +565,7 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          clinic_id?: number
           created_at?: string
           herb_id?: number | null
           id?: never
@@ -549,6 +578,7 @@ export type Database = {
           user_id?: string
         }
         Update: {
+          clinic_id?: number
           created_at?: string
           herb_id?: number | null
           id?: never
