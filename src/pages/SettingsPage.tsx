@@ -4,7 +4,9 @@ import {
   Building2,
   Eye,
   EyeOff,
+  KeyRound,
   LogOut,
+  Mail,
   MapPin,
   Save,
   ShieldCheck,
@@ -45,6 +47,15 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
   const [createUserOpen, setCreateUserOpen] = useState(false)
   const [creatingUser, setCreatingUser] = useState(false)
   const [showNewPassword, setShowNewPassword] = useState(false)
+  const [sendingResetForId, setSendingResetForId] = useState<string | null>(null)
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false)
+  const [changingPassword, setChangingPassword] = useState(false)
+  const [showChangePassword, setShowChangePassword] = useState(false)
+  const [passwordForm, setPasswordForm] = useState({
+    currentPassword: '',
+    newPassword: '',
+    confirmNewPassword: '',
+  })
   const [newUserForm, setNewUserForm] = useState({
     full_name: '',
     role: 'Bác sĩ' as (typeof STAFF_ROLES)[number],
@@ -166,6 +177,92 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
     })
     setShowNewPassword(false)
     setCreateUserOpen(true)
+  }
+
+  const handleSendStaffPasswordReset = async (member: Profile) => {
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền gửi liên kết đặt lại mật khẩu.', 'error')
+      return
+    }
+    if (!member.email) {
+      onNotify('Tài khoản này chưa có địa chỉ email.', 'error')
+      return
+    }
+    setSendingResetForId(member.id)
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(member.email, {
+        redirectTo: window.location.origin,
+      })
+      if (error) throw error
+      onNotify(`Đã gửi liên kết đặt lại mật khẩu đến ${member.email}.`)
+    } catch (err) {
+      onNotify(
+        translateAuthError(
+          err instanceof Error ? err.message : 'Không thể gửi email đặt lại mật khẩu.'
+        ),
+        'error'
+      )
+    } finally {
+      setSendingResetForId(null)
+    }
+  }
+
+  const openChangePasswordModal = () => {
+    setPasswordForm({
+      currentPassword: '',
+      newPassword: '',
+      confirmNewPassword: '',
+    })
+    setShowChangePassword(false)
+    setChangePasswordOpen(true)
+  }
+
+  const handleChangeOwnPassword = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!user?.email) return
+
+    if (!passwordForm.currentPassword) {
+      onNotify('Vui lòng nhập mật khẩu hiện tại.', 'error')
+      return
+    }
+    if (passwordForm.newPassword.length < 6) {
+      onNotify('Mật khẩu mới phải có ít nhất 6 ký tự.', 'error')
+      return
+    }
+    if (passwordForm.newPassword !== passwordForm.confirmNewPassword) {
+      onNotify('Mật khẩu xác nhận không khớp.', 'error')
+      return
+    }
+
+    setChangingPassword(true)
+    try {
+      // Verify current password without touching active session
+      const verifyClient = createEphemeralAuthClient()
+      const { error: verifyErr } = await verifyClient.auth.signInWithPassword({
+        email: user.email,
+        password: passwordForm.currentPassword,
+      })
+      if (verifyErr) {
+        onNotify('Mật khẩu hiện tại không chính xác.', 'error')
+        return
+      }
+      await verifyClient.auth.signOut()
+
+      const { error: updateErr } = await supabase.auth.updateUser({
+        password: passwordForm.newPassword,
+      })
+      if (updateErr) throw updateErr
+
+      setChangePasswordOpen(false)
+      onNotify('Đã đổi mật khẩu thành công!')
+    } catch (err) {
+      onNotify(
+        translateAuthError(err instanceof Error ? err.message : 'Không thể đổi mật khẩu.'),
+        'error'
+      )
+    } finally {
+      setChangingPassword(false)
+    }
   }
 
   const handleCreateUser = async (e: FormEvent) => {
@@ -455,6 +552,17 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
                       </p>
                     </div>
                   </div>
+                  {isManager && member.email && (
+                    <button
+                      type="button"
+                      disabled={sendingResetForId === member.id}
+                      onClick={() => void handleSendStaffPasswordReset(member)}
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800 disabled:opacity-50"
+                    >
+                      <Mail className="h-3.5 w-3.5" />
+                      {sendingResetForId === member.id ? 'Đang gửi...' : 'Gửi link đặt lại MK'}
+                    </button>
+                  )}
                 </div>
               )
             })}
@@ -488,7 +596,15 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
           </div>
         </div>
 
-        <div className="mt-5 border-t border-stone-200 pt-4">
+        <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-stone-200 pt-4">
+          <button
+            type="button"
+            onClick={openChangePasswordModal}
+            className="inline-flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2 text-sm font-semibold text-stone-700 transition hover:bg-stone-50"
+          >
+            <KeyRound className="h-4 w-4 text-emerald-700" />
+            Đổi mật khẩu
+          </button>
           <button
             type="button"
             onClick={() => void signOut()}
@@ -661,6 +777,96 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
             >
               <UserPlus className="h-4 w-4" />
               {creatingUser ? 'Đang tạo tài khoản...' : 'Tạo người dùng'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Change Own Password Modal */}
+      <Modal
+        open={changePasswordOpen}
+        onClose={() => setChangePasswordOpen(false)}
+        title="Đổi mật khẩu đăng nhập"
+        subtitle={`Cập nhật mật khẩu mới cho tài khoản ${user?.email ?? ''}`}
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleChangeOwnPassword} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-sm font-medium text-stone-700">
+              Mật khẩu hiện tại <span className="text-rose-500">*</span>
+            </label>
+            <div className="relative">
+              <input
+                type={showChangePassword ? 'text' : 'password'}
+                required
+                autoComplete="current-password"
+                value={passwordForm.currentPassword}
+                onChange={(e) =>
+                  setPasswordForm({ ...passwordForm, currentPassword: e.target.value })
+                }
+                placeholder="Nhập mật khẩu hiện tại"
+                className="w-full rounded-xl border border-stone-200 py-2 pl-3.5 pr-10 text-sm outline-none focus:border-emerald-600"
+              />
+              <button
+                type="button"
+                onClick={() => setShowChangePassword((prev) => !prev)}
+                aria-label={showChangePassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
+              >
+                {showChangePassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-sm font-medium text-stone-700">
+              Mật khẩu mới <span className="text-rose-500">*</span>
+            </label>
+            <input
+              type={showChangePassword ? 'text' : 'password'}
+              required
+              minLength={6}
+              autoComplete="new-password"
+              value={passwordForm.newPassword}
+              onChange={(e) => setPasswordForm({ ...passwordForm, newPassword: e.target.value })}
+              placeholder="Tối thiểu 6 ký tự"
+              className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-sm font-medium text-stone-700">
+              Xác nhận mật khẩu mới <span className="text-rose-500">*</span>
+            </label>
+            <input
+              type={showChangePassword ? 'text' : 'password'}
+              required
+              minLength={6}
+              autoComplete="new-password"
+              value={passwordForm.confirmNewPassword}
+              onChange={(e) =>
+                setPasswordForm({ ...passwordForm, confirmNewPassword: e.target.value })
+              }
+              placeholder="Nhập lại mật khẩu mới"
+              className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2.5 border-t border-stone-200 pt-4">
+            <button
+              type="button"
+              onClick={() => setChangePasswordOpen(false)}
+              className="rounded-xl border border-stone-200 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              disabled={changingPassword}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+            >
+              <KeyRound className="h-4 w-4" />
+              {changingPassword ? 'Đang cập nhật...' : 'Cập nhật mật khẩu'}
             </button>
           </div>
         </form>

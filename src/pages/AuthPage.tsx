@@ -1,29 +1,79 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
+  ArrowLeft,
   CheckCircle2,
   Eye,
   EyeOff,
+  KeyRound,
   Leaf,
   Lock,
   Mail,
+  RefreshCw,
   ShieldCheck,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { useAuth } from '../contexts/AuthContext'
 import { translateAuthError } from '../lib/format'
 import type { Clinic } from '../types/database'
 
-type AuthMode = 'login' | 'reset'
+type AuthMode = 'login' | 'reset' | 'update-password'
 
-export function AuthPage() {
-  const [mode, setMode] = useState<AuthMode>('login')
+interface AuthPageProps {
+  onPasswordResetSuccess?: () => void
+}
+
+export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
+  const {
+    user,
+    isPasswordRecovery,
+    authUrlError,
+    clearPasswordRecovery,
+    clearAuthUrlError,
+    signOut,
+  } = useAuth()
+
+  const [mode, setMode] = useState<AuthMode>(() =>
+    isPasswordRecovery ? 'update-password' : authUrlError ? 'reset' : 'login'
+  )
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmNewPassword, setConfirmNewPassword] = useState('')
   const [clinics, setClinics] = useState<Clinic[]>([])
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(authUrlError)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
+  const [resetSentTo, setResetSentTo] = useState<string | null>(null)
+  const [resendCooldown, setResendCooldown] = useState(0)
+
+  // Sync mode when PASSWORD_RECOVERY event arrives after initial render
+  useEffect(() => {
+    if (isPasswordRecovery) {
+      setMode('update-password')
+      setError(null)
+      setSuccessMessage(null)
+    }
+  }, [isPasswordRecovery])
+
+  // Sync URL error (e.g. expired recovery link)
+  useEffect(() => {
+    if (authUrlError) {
+      setError(authUrlError)
+      setMode('reset')
+      clearAuthUrlError()
+    }
+  }, [authUrlError, clearAuthUrlError])
+
+  // Resend cooldown timer
+  useEffect(() => {
+    if (resendCooldown <= 0) return
+    const timer = window.setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [resendCooldown])
 
   useEffect(() => {
     let active = true
@@ -47,6 +97,47 @@ export function AuthPage() {
     setMode(next)
     setError(null)
     setSuccessMessage(null)
+    if (next !== 'reset') {
+      setResetSentTo(null)
+    }
+  }
+
+  const sendResetEmail = async (targetEmail: string) => {
+    setError(null)
+    setSuccessMessage(null)
+    setSubmitting(true)
+    try {
+      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(targetEmail, {
+        redirectTo: window.location.origin,
+      })
+      if (resetErr) throw resetErr
+      setResetSentTo(targetEmail)
+      setResendCooldown(60)
+      setSuccessMessage(
+        `Đã gửi liên kết đặt lại mật khẩu đến ${targetEmail}. Vui lòng kiểm tra hộp thư đến (hoặc mục Thư rác/Spam) và nhấn vào đường dẫn để tạo mật khẩu mới.`
+      )
+    } catch (err) {
+      setError(
+        translateAuthError(
+          err instanceof Error ? err.message : 'Không thể gửi email đặt lại mật khẩu.'
+        )
+      )
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleCancelRecovery = async () => {
+    setSubmitting(true)
+    try {
+      await signOut()
+      clearPasswordRecovery()
+      setNewPassword('')
+      setConfirmNewPassword('')
+      switchMode('login')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   const handleSubmit = async (e: FormEvent) => {
@@ -54,30 +145,46 @@ export function AuthPage() {
     setError(null)
     setSuccessMessage(null)
 
+    if (mode === 'update-password') {
+      if (newPassword.length < 6) {
+        setError('Mật khẩu mới phải có ít nhất 6 ký tự.')
+        return
+      }
+      if (newPassword !== confirmNewPassword) {
+        setError('Mật khẩu xác nhận không khớp.')
+        return
+      }
+
+      setSubmitting(true)
+      try {
+        const { error: updateErr } = await supabase.auth.updateUser({
+          password: newPassword,
+        })
+        if (updateErr) throw updateErr
+
+        setNewPassword('')
+        setConfirmNewPassword('')
+        clearPasswordRecovery()
+        onPasswordResetSuccess?.()
+      } catch (err) {
+        setError(
+          translateAuthError(
+            err instanceof Error ? err.message : 'Không thể cập nhật mật khẩu mới.'
+          )
+        )
+      } finally {
+        setSubmitting(false)
+      }
+      return
+    }
+
     if (!email.trim()) {
       setError('Vui lòng nhập địa chỉ email.')
       return
     }
 
     if (mode === 'reset') {
-      setSubmitting(true)
-      try {
-        const { error: resetErr } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-          redirectTo: window.location.origin,
-        })
-        if (resetErr) throw resetErr
-        setSuccessMessage(
-          'Đã gửi liên kết đặt lại mật khẩu đến email của bạn. Vui lòng kiểm tra hộp thư.'
-        )
-      } catch (err) {
-        setError(
-          translateAuthError(
-            err instanceof Error ? err.message : 'Không thể gửi email đặt lại mật khẩu.'
-          )
-        )
-      } finally {
-        setSubmitting(false)
-      }
+      await sendResetEmail(email.trim())
       return
     }
 
@@ -139,7 +246,7 @@ export function AuthPage() {
             {[
               'Bệnh án Tứ chẩn & biện chứng luận trị chuyên sâu',
               'Quản lý kho vị thuốc Đông y & cảnh báo tồn kho thấp',
-              'Xác thực an toàn & phân quyền dữ liệu riêng biệt (RLS)',
+              'Xác thực an toàn & đồng bộ dữ liệu phòng khám (RLS)',
             ].map((item) => (
               <div key={item} className="flex items-center gap-2.5 text-sm text-emerald-50/90">
                 <CheckCircle2 className="h-4.5 w-4.5 shrink-0 text-emerald-300" />
@@ -173,13 +280,26 @@ export function AuthPage() {
 
           <div className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200/80 sm:p-8">
             <div className="mb-6">
+              {mode === 'update-password' && (
+                <div className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200">
+                  <KeyRound className="h-3.5 w-3.5" />
+                  Khôi phục tài khoản
+                </div>
+              )}
               <h2 className="text-xl font-bold text-stone-900">
-                {mode === 'login' ? 'Đăng nhập hệ thống' : 'Khôi phục mật khẩu'}
+                {mode === 'login' && 'Đăng nhập hệ thống'}
+                {mode === 'reset' && 'Quên mật khẩu'}
+                {mode === 'update-password' && 'Đặt lại mật khẩu mới'}
               </h2>
               <p className="mt-1 text-sm text-stone-500">
-                {mode === 'login'
-                  ? 'Đăng nhập bằng tài khoản được phòng khám cấp để truy cập dữ liệu.'
-                  : 'Nhập email đã đăng ký để nhận liên kết đặt lại mật khẩu.'}
+                {mode === 'login' &&
+                  'Đăng nhập bằng tài khoản được phòng khám cấp để truy cập dữ liệu.'}
+                {mode === 'reset' &&
+                  'Nhập email đăng nhập của bạn để nhận liên kết tạo mật khẩu mới.'}
+                {mode === 'update-password' &&
+                  (user?.email
+                    ? `Nhập mật khẩu mới cho tài khoản ${user.email}.`
+                    : 'Nhập mật khẩu mới cho tài khoản của bạn.')}
               </p>
             </div>
 
@@ -191,95 +311,190 @@ export function AuthPage() {
 
             {successMessage && (
               <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-                {successMessage}
+                <p>{successMessage}</p>
+                {mode === 'reset' && resetSentTo && (
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-emerald-200/70 pt-2.5 text-xs">
+                    <span className="text-emerald-700">Không nhận được email?</span>
+                    <button
+                      type="button"
+                      disabled={submitting || resendCooldown > 0}
+                      onClick={() => void sendResetEmail(resetSentTo)}
+                      className="inline-flex items-center gap-1 font-semibold text-emerald-800 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      {resendCooldown > 0 ? `Gửi lại (${resendCooldown}s)` : 'Gửi lại liên kết'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="mb-1.5 block text-sm font-medium text-stone-700">
-                  Email <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
-                  <input
-                    type="email"
-                    required
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="bacsi@phongkhamyhct.vn"
-                    className="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-10 pr-3.5 text-sm text-stone-900 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
-                  />
-                </div>
-              </div>
-
-              {mode !== 'reset' && (
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <label className="text-sm font-medium text-stone-700">
-                      Mật khẩu <span className="text-rose-500">*</span>
+              {mode === 'update-password' ? (
+                <>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-stone-700">
+                      Mật khẩu mới <span className="text-rose-500">*</span>
                     </label>
-                    {mode === 'login' && (
+                    <div className="relative">
+                      <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="Nhập mật khẩu mới (tối thiểu 6 ký tự)"
+                        className="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-10 pr-10 text-sm text-stone-900 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                      />
                       <button
                         type="button"
-                        onClick={() => switchMode('reset')}
-                        className="text-xs font-medium text-emerald-700 hover:text-emerald-800 hover:underline"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
                       >
-                        Quên mật khẩu?
+                        {showPassword ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
                       </button>
-                    )}
+                    </div>
                   </div>
-                  <div className="relative">
-                    <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
-                      autoComplete="current-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Nhập mật khẩu (tối thiểu 6 ký tự)"
-                      className="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-10 pr-10 text-sm text-stone-900 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
-                    />
+
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-stone-700">
+                      Xác nhận mật khẩu mới <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={confirmNewPassword}
+                        onChange={(e) => setConfirmNewPassword(e.target.value)}
+                        placeholder="Nhập lại mật khẩu mới"
+                        className="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-10 pr-3.5 text-sm text-stone-900 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="mt-2 flex w-full items-center justify-center rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {submitting ? 'Đang cập nhật...' : 'Lưu mật khẩu mới'}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleCancelRecovery()}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-white px-4 py-2.5 text-sm font-medium text-stone-700 transition hover:bg-stone-50 disabled:opacity-60"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    Hủy và quay lại đăng nhập
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-stone-700">
+                      Email <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+                      <input
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="bacsi@phongkhamyhct.vn"
+                        className="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-10 pr-3.5 text-sm text-stone-900 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                      />
+                    </div>
+                  </div>
+
+                  {mode === 'login' && (
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <label className="text-sm font-medium text-stone-700">
+                          Mật khẩu <span className="text-rose-500">*</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => switchMode('reset')}
+                          className="text-xs font-medium text-emerald-700 hover:text-emerald-800 hover:underline"
+                        >
+                          Quên mật khẩu?
+                        </button>
+                      </div>
+                      <div className="relative">
+                        <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+                        <input
+                          type={showPassword ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          autoComplete="current-password"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Nhập mật khẩu (tối thiểu 6 ký tự)"
+                          className="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-10 pr-10 text-sm text-stone-900 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
+                        >
+                          {showPassword ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={submitting || (mode === 'reset' && resendCooldown > 0 && resetSentTo === email.trim())}
+                    className="mt-2 flex w-full items-center justify-center rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {submitting
+                      ? 'Đang xử lý...'
+                      : mode === 'login'
+                        ? 'Đăng nhập vào hệ thống'
+                        : resendCooldown > 0 && resetSentTo === email.trim()
+                          ? `Đã gửi liên kết (${resendCooldown}s)`
+                          : 'Gửi liên kết đặt lại mật khẩu'}
+                  </button>
+
+                  {mode === 'login' && (
+                    <p className="pt-1 text-center text-xs text-stone-500">
+                      Chưa có tài khoản? Liên hệ{' '}
+                      <strong className="font-semibold text-stone-700">Quản lý phòng khám</strong>{' '}
+                      để được cấp tài khoản đăng nhập.
+                    </p>
+                  )}
+
+                  {mode === 'reset' && (
                     <button
                       type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
+                      onClick={() => switchMode('login')}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-white px-4 py-2.5 text-sm font-medium text-stone-700 transition hover:bg-stone-50"
                     >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      <ArrowLeft className="h-4 w-4" />
+                      Quay lại đăng nhập
                     </button>
-                  </div>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={submitting}
-                className="mt-2 flex w-full items-center justify-center rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {submitting
-                  ? 'Đang xử lý...'
-                  : mode === 'login'
-                    ? 'Đăng nhập vào hệ thống'
-                    : 'Gửi liên kết khôi phục'}
-              </button>
-
-              {mode === 'login' && (
-                <p className="pt-1 text-center text-xs text-stone-500">
-                  Chưa có tài khoản? Liên hệ <strong className="font-semibold text-stone-700">Quản lý phòng khám</strong> để được cấp tài khoản đăng nhập.
-                </p>
-              )}
-
-              {mode === 'reset' && (
-                <button
-                  type="button"
-                  onClick={() => switchMode('login')}
-                  className="w-full rounded-xl border border-stone-200 bg-white px-4 py-2.5 text-sm font-medium text-stone-700 transition hover:bg-stone-50"
-                >
-                  Quay lại đăng nhập
-                </button>
+                  )}
+                </>
               )}
             </form>
           </div>

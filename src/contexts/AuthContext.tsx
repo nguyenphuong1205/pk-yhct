@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, useCallback } from 'rea
 import type { ReactNode } from 'react'
 import type { Session, User } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
+import { translateAuthError } from '../lib/format'
 import type { Clinic, Profile } from '../types/database'
 
 interface AuthContextValue {
@@ -10,17 +11,48 @@ interface AuthContextValue {
   profile: Profile | null
   clinic: Clinic | null
   loading: boolean
+  isPasswordRecovery: boolean
+  authUrlError: string | null
+  clearPasswordRecovery: () => void
+  clearAuthUrlError: () => void
   refreshProfile: () => Promise<void>
   signOut: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined)
 
+function readInitialAuthUrlState(): { isRecovery: boolean; urlError: string | null } {
+  if (typeof window === 'undefined') {
+    return { isRecovery: false, urlError: null }
+  }
+
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+  const searchParams = new URLSearchParams(window.location.search)
+
+  const type = hashParams.get('type') || searchParams.get('type')
+  const isRecovery = type === 'recovery'
+
+  const errorCode = hashParams.get('error_code') || searchParams.get('error_code')
+  const errorDesc = hashParams.get('error_description') || searchParams.get('error_description')
+  const errorParam = hashParams.get('error') || searchParams.get('error')
+
+  let urlError: string | null = null
+  if (errorCode || errorDesc || errorParam) {
+    urlError = translateAuthError(errorDesc || errorCode || errorParam || 'Liên kết đã hết hạn.')
+    window.history.replaceState({}, document.title, window.location.pathname)
+  }
+
+  return { isRecovery, urlError }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const [initialUrlState] = useState(readInitialAuthUrlState)
   const [session, setSession] = useState<Session | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [clinic, setClinic] = useState<Clinic | null>(null)
   const [loading, setLoading] = useState(true)
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(initialUrlState.isRecovery)
+  const [authUrlError, setAuthUrlError] = useState<string | null>(initialUrlState.urlError)
 
   const loadClinic = useCallback(async (clinicId: number | null) => {
     if (!clinicId) {
@@ -109,8 +141,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!mounted) return
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsPasswordRecovery(true)
+      } else if (event === 'SIGNED_OUT') {
+        setIsPasswordRecovery(false)
+      }
       setSession(nextSession)
       if (nextSession?.user) {
         void loadProfile(nextSession.user)
@@ -127,6 +164,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [loadProfile])
 
+  const clearPasswordRecovery = useCallback(() => {
+    setIsPasswordRecovery(false)
+    if (typeof window !== 'undefined' && (window.location.hash || window.location.search)) {
+      window.history.replaceState({}, document.title, window.location.pathname)
+    }
+  }, [])
+
+  const clearAuthUrlError = useCallback(() => {
+    setAuthUrlError(null)
+  }, [])
+
   const refreshProfile = useCallback(async () => {
     if (session?.user) {
       await loadProfile(session.user)
@@ -138,6 +186,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(null)
     setProfile(null)
     setClinic(null)
+    setIsPasswordRecovery(false)
   }, [])
 
   return (
@@ -148,6 +197,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profile,
         clinic,
         loading,
+        isPasswordRecovery,
+        authUrlError,
+        clearPasswordRecovery,
+        clearAuthUrlError,
         refreshProfile,
         signOut,
       }}

@@ -20,7 +20,7 @@ interface ToastState {
 }
 
 export default function App() {
-  const { session, loading } = useAuth()
+  const { session, loading, isPasswordRecovery } = useAuth()
   const [activeNav, setActiveNav] = useState<NavKey>('dashboard')
   const [prefillExam, setPrefillExam] = useState<{
     patientId: number
@@ -60,9 +60,13 @@ export default function App() {
     )
   }
 
-  // Mandatory authentication gate
-  if (!session) {
-    return <AuthPage />
+  // Mandatory authentication gate (also keeps user on AuthPage during password recovery)
+  if (!session || isPasswordRecovery) {
+    return (
+      <AuthPage
+        onPasswordResetSuccess={() => notify('Đã cập nhật mật khẩu mới thành công!')}
+      />
+    )
   }
 
   return (

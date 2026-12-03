@@ -73,6 +73,18 @@ export function translateAuthError(message: string): string {
   if (lower.includes('invalid email') || lower.includes('unable to validate email')) {
     return 'Địa chỉ email không hợp lệ.'
   }
+  if (lower.includes('new password should be different')) {
+    return 'Mật khẩu mới phải khác với mật khẩu hiện tại.'
+  }
+  if (lower.includes('auth session missing')) {
+    return 'Phiên đặt lại mật khẩu đã hết hạn. Vui lòng yêu cầu gửi lại email khôi phục.'
+  }
+  if (lower.includes('otp_expired') || lower.includes('expired') || lower.includes('invalid token')) {
+    return 'Liên kết đặt lại mật khẩu đã hết hạn hoặc không hợp lệ. Vui lòng yêu cầu gửi lại email mới.'
+  }
+  if (lower.includes('for security purposes') || lower.includes('only request this after')) {
+    return 'Vì lý do bảo mật, vui lòng đợi 60 giây trước khi gửi lại yêu cầu.'
+  }
   if (lower.includes('rate limit') || lower.includes('too many requests')) {
     return 'Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút.'
   }
