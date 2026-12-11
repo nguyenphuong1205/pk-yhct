@@ -4,6 +4,8 @@ import {
   CalendarDays,
   CheckCircle2,
   ClipboardList,
+  Edit2,
+  FileHeart,
   FileText,
   Leaf,
   MapPin,
@@ -12,9 +14,12 @@ import {
   Plus,
   Search,
   Syringe,
+  Trash2,
   User,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { useAuth } from '../contexts/AuthContext'
+import { OutpatientChartModal } from '../components/OutpatientChartModal'
 import {
   calculateAge,
   compareVi,
@@ -25,6 +30,7 @@ import {
 import type {
   Appointment,
   MedicalRecord,
+  OutpatientMedicalChart,
   Patient,
   PillPrescriptionItem,
   PrescriptionItem,
@@ -69,15 +75,20 @@ export function PatientHistoryPage({
   onStartExamForPatient,
   onNotify,
 }: PatientHistoryPageProps) {
+  const { isManager } = useAuth()
   const [patients, setPatients] = useState<Patient[]>([])
   const [loadingPatients, setLoadingPatients] = useState(true)
   const [search, setSearch] = useState('')
   const [selectedPatientId, setSelectedPatientId] = useState<number | null>(null)
 
+  const [charts, setCharts] = useState<OutpatientMedicalChart[]>([])
   const [records, setRecords] = useState<FullMedicalRecord[]>([])
   const [appointments, setAppointments] = useState<Appointment[]>([])
   const [loadingHistory, setLoadingHistory] = useState(false)
-  const [detailTab, setDetailTab] = useState<'records' | 'appointments'>('records')
+  const [detailTab, setDetailTab] = useState<'charts' | 'records' | 'appointments'>('charts')
+
+  const [chartModalOpen, setChartModalOpen] = useState(false)
+  const [editingChart, setEditingChart] = useState<OutpatientMedicalChart | null>(null)
 
   const loadPatients = useCallback(async () => {
     setLoadingPatients(true)
@@ -103,7 +114,12 @@ export function PatientHistoryPage({
   const loadPatientHistory = useCallback(
     async (patientId: number) => {
       setLoadingHistory(true)
-      const [recRes, apptRes] = await Promise.all([
+      const [chartRes, recRes, apptRes] = await Promise.all([
+        supabase
+          .from('outpatient_medical_charts')
+          .select('*')
+          .eq('patient_id', patientId)
+          .order('admission_date', { ascending: false }),
         supabase
           .from('medical_records')
           .select(
@@ -118,6 +134,11 @@ export function PatientHistoryPage({
           .order('appointment_at', { ascending: false }),
       ])
 
+      if (chartRes.error) {
+        onNotify('Không thể tải danh sách bệnh án ngoại trú.', 'error')
+      } else {
+        setCharts(chartRes.data ?? [])
+      }
       if (recRes.error) {
         onNotify('Không thể tải lịch sử khám bệnh.', 'error')
       } else {
@@ -133,10 +154,26 @@ export function PatientHistoryPage({
     if (selectedPatientId !== null) {
       void loadPatientHistory(selectedPatientId)
     } else {
+      setCharts([])
       setRecords([])
       setAppointments([])
     }
   }, [selectedPatientId, loadPatientHistory])
+
+  const handleDeleteChart = async (chart: OutpatientMedicalChart) => {
+    if (!isManager) return
+    if (!window.confirm(`Xác nhận xóa Bệnh án số ${chart.chart_number}?`)) return
+    const { error } = await supabase
+      .from('outpatient_medical_charts')
+      .delete()
+      .eq('id', chart.id)
+    if (error) {
+      onNotify('Không thể xóa bệnh án.', 'error')
+    } else {
+      onNotify(`Đã xóa bệnh án số ${chart.chart_number}.`)
+      if (selectedPatientId !== null) void loadPatientHistory(selectedPatientId)
+    }
+  }
 
   const filteredPatients = useMemo(() => {
     const trimmed = search.trim()
@@ -308,14 +345,27 @@ export function PatientHistoryPage({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => onStartExamForPatient(selectedPatient.id)}
-                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 sm:text-sm"
-                >
-                  <Plus className="h-4 w-4" />
-                  Lập phiếu chỉ định
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingChart(null)
+                      setChartModalOpen(true)
+                    }}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 sm:text-sm"
+                  >
+                    <FileHeart className="h-4 w-4" />
+                    Lập bệnh án YHCT
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onStartExamForPatient(selectedPatient.id)}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 sm:text-sm"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Lập phiếu chỉ định
+                  </button>
+                </div>
               </div>
 
               {(selectedPatient.medical_history || selectedPatient.notes) && (
@@ -356,8 +406,20 @@ export function PatientHistoryPage({
               </div>
             </div>
 
-            {/* Sub-tabs: Medical History vs Appointments */}
-            <div className="flex items-center gap-2">
+            {/* Sub-tabs: Outpatient Charts, Medical Records, Appointments */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setDetailTab('charts')}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                  detailTab === 'charts'
+                    ? 'bg-emerald-700 text-white shadow-xs'
+                    : 'bg-white text-stone-600 ring-1 ring-stone-200/80 hover:bg-stone-50'
+                }`}
+              >
+                <FileHeart className="h-4 w-4" />
+                Bệnh án YHCT ({charts.length})
+              </button>
               <button
                 type="button"
                 onClick={() => setDetailTab('records')}
@@ -368,7 +430,7 @@ export function PatientHistoryPage({
                 }`}
               >
                 <ClipboardList className="h-4 w-4" />
-                Lịch sử khám bệnh ({records.length})
+                Phiếu chỉ định ({records.length})
               </button>
               <button
                 type="button"
@@ -394,6 +456,117 @@ export function PatientHistoryPage({
                   />
                 ))}
               </div>
+            ) : detailTab === 'charts' ? (
+              charts.length === 0 ? (
+                <div className="flex flex-col items-center justify-center rounded-2xl bg-white px-4 py-14 text-center shadow-xs ring-1 ring-stone-200/80">
+                  <FileHeart className="mb-3 h-10 w-10 text-stone-300" />
+                  <p className="text-sm font-semibold text-stone-800">
+                    Bệnh nhân chưa có Bệnh án ngoại trú YHCT (MS: 19/BV-01)
+                  </p>
+                  <p className="mt-1 text-xs text-stone-500">
+                    Nhấn &quot;Lập bệnh án YHCT&quot; để tạo bệnh án đầy đủ 3 phần và Phiếu điều trị
+                    theo mẫu Bộ Y tế.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {charts.map((chart) => {
+                    const sheetCount = Array.isArray(chart.treatment_sheets)
+                      ? chart.treatment_sheets.length
+                      : 0
+                    return (
+                      <article
+                        key={chart.id}
+                        className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-stone-200/80 transition hover:ring-emerald-300"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-lg bg-emerald-50 px-2.5 py-0.5 font-mono text-xs font-bold text-emerald-800">
+                                {chart.chart_number}
+                              </span>
+                              <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-700">
+                                MS: 19/BV-01
+                              </span>
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${
+                                  chart.status === 'Đã kết thúc'
+                                    ? 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                                    : 'bg-sky-50 text-sky-800 ring-sky-200'
+                                }`}
+                              >
+                                {chart.status}
+                              </span>
+                              {chart.treatment_result && (
+                                <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
+                                  KQ: {chart.treatment_result}
+                                </span>
+                              )}
+                            </div>
+
+                            <p className="text-xs text-stone-500">
+                              Ngày vào viện: <strong>{formatDateTime(chart.admission_date)}</strong>{' '}
+                              • Khoa: {chart.department || 'Khám bệnh'} • Buồng:{' '}
+                              {chart.room || 'PK01'} • Phiếu điều trị: {sheetCount} dòng
+                            </p>
+
+                            {(chart.main_diagnosis_yhhd || chart.main_diagnosis_yhct) && (
+                              <div className="space-y-0.5 pt-1 text-xs">
+                                {chart.main_diagnosis_yhhd && (
+                                  <p className="text-stone-800">
+                                    <span className="font-semibold text-stone-600">YHHĐ:</span>{' '}
+                                    {chart.main_diagnosis_yhhd_code && (
+                                      <span className="mr-1 font-mono font-semibold text-emerald-800">
+                                        [{chart.main_diagnosis_yhhd_code}]
+                                      </span>
+                                    )}
+                                    {chart.main_diagnosis_yhhd}
+                                  </p>
+                                )}
+                                {chart.main_diagnosis_yhct && (
+                                  <p className="text-stone-800">
+                                    <span className="font-semibold text-stone-600">YHCT:</span>{' '}
+                                    {chart.main_diagnosis_yhct_code && (
+                                      <span className="mr-1 font-mono font-semibold text-amber-800">
+                                        [{chart.main_diagnosis_yhct_code}]
+                                      </span>
+                                    )}
+                                    {chart.main_diagnosis_yhct}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingChart(chart)
+                                setChartModalOpen(true)
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                            >
+                              <Edit2 className="h-3.5 w-3.5" />
+                              Mở / In bệnh án
+                            </button>
+                            {isManager && (
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteChart(chart)}
+                                title="Xóa bệnh án"
+                                className="rounded-xl border border-stone-200 p-1.5 text-stone-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </article>
+                    )
+                  })}
+                </div>
+              )
             ) : detailTab === 'records' ? (
               records.length === 0 ? (
                 <div className="flex flex-col items-center justify-center rounded-2xl bg-white px-4 py-14 text-center shadow-xs ring-1 ring-stone-200/80">
@@ -682,6 +855,27 @@ export function PatientHistoryPage({
           </>
         )}
       </section>
+
+      {selectedPatient && (
+        <OutpatientChartModal
+          open={chartModalOpen}
+          patient={selectedPatient}
+          chart={editingChart}
+          patientRecords={records}
+          onClose={() => {
+            setChartModalOpen(false)
+            setEditingChart(null)
+          }}
+          onSaved={() => {
+            setChartModalOpen(false)
+            setEditingChart(null)
+            if (selectedPatientId !== null) {
+              void loadPatientHistory(selectedPatientId)
+            }
+          }}
+          onNotify={onNotify}
+        />
+      )}
     </div>
   )
 }

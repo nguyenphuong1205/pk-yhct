@@ -12,7 +12,9 @@ import { PatientHistoryPage } from './pages/PatientHistoryPage'
 import { InvoicesPage } from './pages/InvoicesPage'
 import { HerbsPage } from './pages/HerbsPage'
 import { TreatmentsPage } from './pages/TreatmentsPage'
+import { DiseasesPage } from './pages/DiseasesPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { PublicInvoiceLookupPage } from './pages/PublicInvoiceLookupPage'
 
 interface ToastState {
   id: number
@@ -21,6 +23,10 @@ interface ToastState {
 }
 
 export default function App() {
+  const [publicLookupCode, setPublicLookupCode] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search)
+    return params.has('tra-cuu') ? params.get('tra-cuu') ?? '' : null
+  })
   const { session, loading, isPasswordRecovery, idleWarningSeconds, resetIdleTimer } = useAuth()
   const [activeNav, setActiveNav] = useState<NavKey>('dashboard')
   const [prefillExam, setPrefillExam] = useState<{
@@ -55,6 +61,20 @@ export default function App() {
   const clearInvoicePrefill = useCallback(() => {
     setPrefillInvoiceRecordId(null)
   }, [])
+
+  const handleExitPublicLookup = useCallback(() => {
+    window.history.replaceState({}, '', window.location.pathname)
+    setPublicLookupCode(null)
+  }, [])
+
+  if (publicLookupCode !== null) {
+    return (
+      <PublicInvoiceLookupPage
+        initialCode={publicLookupCode}
+        onExit={handleExitPublicLookup}
+      />
+    )
+  }
 
   if (loading) {
     return (
@@ -118,6 +138,7 @@ export default function App() {
         )}
         {activeNav === 'herbs' && <HerbsPage onNotify={notify} />}
         {activeNav === 'treatments' && <TreatmentsPage onNotify={notify} />}
+        {activeNav === 'diseases' && <DiseasesPage onNotify={notify} />}
         {activeNav === 'settings' && <SettingsPage onNotify={notify} />}
       </Layout>
 

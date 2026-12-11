@@ -60,12 +60,20 @@ export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
   }, [loadTreatments])
 
   const openCreate = () => {
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền chỉnh sửa danh mục Thủ thuật YHCT.', 'error')
+      return
+    }
     setEditing(null)
     setForm(emptyForm)
     setModalOpen(true)
   }
 
   const openEdit = (t: Treatment) => {
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền chỉnh sửa danh mục Thủ thuật YHCT.', 'error')
+      return
+    }
     setEditing(t)
     setForm({
       service_code: t.service_code ?? '',
@@ -81,7 +89,10 @@ export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
   }
 
   const handleImportCatalog = async () => {
-    if (!user) return
+    if (!user || !isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền nạp danh mục dịch vụ.', 'error')
+      return
+    }
     setImporting(true)
     try {
       const existingNames = new Set(treatments.map((t) => t.name.trim().toLowerCase()))
@@ -126,7 +137,10 @@ export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault()
-    if (!user) return
+    if (!user || !isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền chỉnh sửa dữ liệu.', 'error')
+      return
+    }
     setSaving(true)
 
     const payload = {
@@ -160,6 +174,10 @@ export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
   }
 
   const toggleActive = async (t: Treatment) => {
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền thay đổi trạng thái dịch vụ.', 'error')
+      return
+    }
     const { error } = await supabase
       .from('treatments')
       .update({ is_active: !t.is_active })
@@ -220,23 +238,31 @@ export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleImportCatalog}
-              disabled={importing}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-60"
-            >
-              <Download className="h-4 w-4" />
-              {importing ? 'Đang nạp...' : 'Nạp danh mục dịch vụ'}
-            </button>
-            <button
-              type="button"
-              onClick={openCreate}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
-            >
-              <Plus className="h-4 w-4" />
-              Thêm thủ thuật
-            </button>
+            {isManager ? (
+              <>
+                <button
+                  type="button"
+                  onClick={handleImportCatalog}
+                  disabled={importing}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-60"
+                >
+                  <Download className="h-4 w-4" />
+                  {importing ? 'Đang nạp...' : 'Nạp danh mục dịch vụ'}
+                </button>
+                <button
+                  type="button"
+                  onClick={openCreate}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+                >
+                  <Plus className="h-4 w-4" />
+                  Thêm thủ thuật
+                </button>
+              </>
+            ) : (
+              <span className="inline-flex items-center rounded-full bg-stone-100 px-3 py-1.5 text-xs font-medium text-stone-600">
+                Chỉ xem — Quản lý mới có quyền chỉnh sửa
+              </span>
+            )}
           </div>
         </div>
 
@@ -288,7 +314,7 @@ export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
                     <th className="px-4 py-3.5">Thời lượng</th>
                     <th className="px-4 py-3.5 text-right">Đơn giá</th>
                     <th className="px-4 py-3.5 text-center">Trạng thái</th>
-                    <th className="px-5 py-3.5 text-right">Thao tác</th>
+                    {isManager && <th className="px-5 py-3.5 text-right">Thao tác</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100">
@@ -332,29 +358,41 @@ export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
                         {formatCurrency(t.price)}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => toggleActive(t)}
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 transition ${
-                            t.is_active
-                              ? 'bg-emerald-50 text-emerald-800 ring-emerald-200 hover:bg-emerald-100'
-                              : 'bg-stone-100 text-stone-600 ring-stone-200 hover:bg-stone-200'
-                          }`}
-                        >
-                          {t.is_active ? 'Đang áp dụng' : 'Tạm ngưng'}
-                        </button>
-                      </td>
-                      <td className="whitespace-nowrap px-5 py-3.5">
-                        <div className="flex items-center justify-end gap-1.5">
+                        {isManager ? (
                           <button
                             type="button"
-                            onClick={() => openEdit(t)}
-                            title="Chỉnh sửa"
-                            className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+                            onClick={() => toggleActive(t)}
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 transition ${
+                              t.is_active
+                                ? 'bg-emerald-50 text-emerald-800 ring-emerald-200 hover:bg-emerald-100'
+                                : 'bg-stone-100 text-stone-600 ring-stone-200 hover:bg-stone-200'
+                            }`}
                           >
-                            <Edit2 className="h-4 w-4" />
+                            {t.is_active ? 'Đang áp dụng' : 'Tạm ngưng'}
                           </button>
-                          {isManager && (
+                        ) : (
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${
+                              t.is_active
+                                ? 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                                : 'bg-stone-100 text-stone-600 ring-stone-200'
+                            }`}
+                          >
+                            {t.is_active ? 'Đang áp dụng' : 'Tạm ngưng'}
+                          </span>
+                        )}
+                      </td>
+                      {isManager && (
+                        <td className="whitespace-nowrap px-5 py-3.5">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEdit(t)}
+                              title="Chỉnh sửa"
+                              className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+                            >
+                              <Edit2 className="h-4 w-4" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => handleDelete(t)}
@@ -363,9 +401,9 @@ export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
                             >
                               <Trash2 className="h-4 w-4" />
                             </button>
-                          )}
-                        </div>
-                      </td>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -390,17 +428,29 @@ export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
                         {t.category || 'Khác'}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => toggleActive(t)}
-                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${
-                        t.is_active
-                          ? 'bg-emerald-50 text-emerald-800 ring-emerald-200'
-                          : 'bg-stone-100 text-stone-600 ring-stone-200'
-                      }`}
-                    >
-                      {t.is_active ? 'Đang áp dụng' : 'Tạm ngưng'}
-                    </button>
+                    {isManager ? (
+                      <button
+                        type="button"
+                        onClick={() => toggleActive(t)}
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${
+                          t.is_active
+                            ? 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                            : 'bg-stone-100 text-stone-600 ring-stone-200'
+                        }`}
+                      >
+                        {t.is_active ? 'Đang áp dụng' : 'Tạm ngưng'}
+                      </button>
+                    ) : (
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${
+                          t.is_active
+                            ? 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+                            : 'bg-stone-100 text-stone-600 ring-stone-200'
+                        }`}
+                      >
+                        {t.is_active ? 'Đang áp dụng' : 'Tạm ngưng'}
+                      </span>
+                    )}
                   </div>
 
                   <div>
@@ -415,15 +465,15 @@ export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
                     <p className="text-sm font-bold text-emerald-800">
                       {formatCurrency(t.price)}
                     </p>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(t)}
-                        className="rounded-lg border border-stone-200 p-1.5 text-stone-500 hover:bg-stone-50 hover:text-stone-900"
-                      >
-                        <Edit2 className="h-4 w-4" />
-                      </button>
-                      {isManager && (
+                    {isManager && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(t)}
+                          className="rounded-lg border border-stone-200 p-1.5 text-stone-500 hover:bg-stone-50 hover:text-stone-900"
+                        >
+                          <Edit2 className="h-4 w-4" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleDelete(t)}
@@ -431,8 +481,8 @@ export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}

@@ -47,7 +47,10 @@ interface InvoiceWithItems extends Invoice {
 }
 
 interface SourceRecord extends MedicalRecord {
-  patients: Pick<Patient, 'id' | 'patient_code' | 'full_name' | 'cccd' | 'phone' | 'address'> | null
+  patients: Pick<
+    Patient,
+    'id' | 'patient_code' | 'full_name' | 'cccd' | 'phone' | 'address' | 'tax_code' | 'company_name' | 'company_address'
+  > | null
   prescription_items: PrescriptionItem[]
   pill_prescription_items: PillPrescriptionItem[]
   record_treatments: RecordTreatment[]
@@ -374,7 +377,7 @@ export function InvoicesPage({
       supabase
         .from('medical_records')
         .select(
-          '*, patients(id, patient_code, full_name, cccd, phone, address), prescription_items(*), pill_prescription_items(*), record_treatments(*)'
+          '*, patients(id, patient_code, full_name, cccd, phone, address, tax_code, company_name, company_address), prescription_items(*), pill_prescription_items(*), record_treatments(*)'
         )
         .order('visit_date', { ascending: false })
         .limit(80),
@@ -408,7 +411,7 @@ export function InvoicesPage({
 
     const pageStyle = document.createElement('style')
     pageStyle.id = 'dynamic-print-page-size'
-    pageStyle.textContent = '@page { size: A4 portrait; margin: 10mm; }'
+    pageStyle.textContent = '@page { size: A4 portrait; margin: 0; }'
     document.head.appendChild(pageStyle)
 
     const cleanup = () => {
@@ -517,13 +520,19 @@ export function InvoicesPage({
       setPaymentMethod(
         rec.payment_method === 'Chuyển khoản' ? 'Chuyển khoản' : 'Tiền mặt'
       )
+      const resolvedCompany = rec.patients?.company_name || patientFallback?.company_name || ''
+      const resolvedTaxCode = rec.patients?.tax_code || patientFallback?.tax_code || ''
+      const resolvedCompanyAddress =
+        rec.patients?.company_address || patientFallback?.company_address || ''
+      const resolvedAddress = rec.patients?.address || patientFallback?.address || ''
+
       setBuyerForm({
         patient_id: rec.patients?.id ?? patientFallback?.id ?? rec.patient_id,
         buyer_name: (rec.patients?.full_name || patientFallback?.full_name || 'KHÁCH LẺ').toUpperCase(),
-        buyer_company: '',
-        buyer_tax_code: '',
+        buyer_company: resolvedCompany,
+        buyer_tax_code: resolvedTaxCode,
         buyer_cccd: rec.patients?.cccd || patientFallback?.cccd || '',
-        buyer_address: rec.patients?.address || patientFallback?.address || '',
+        buyer_address: resolvedCompanyAddress || resolvedAddress,
         buyer_phone: rec.patients?.phone || patientFallback?.phone || '',
         buyer_email: '',
         notes: rec.tcm_diagnosis ? `Chẩn đoán: ${rec.tcm_diagnosis}` : '',
@@ -544,8 +553,10 @@ export function InvoicesPage({
       ...prev,
       patient_id: found.id,
       buyer_name: found.full_name.toUpperCase(),
+      buyer_company: found.company_name || '',
+      buyer_tax_code: found.tax_code || '',
       buyer_cccd: found.cccd || '',
-      buyer_address: found.address || prev.buyer_address,
+      buyer_address: found.company_address || found.address || prev.buyer_address,
       buyer_phone: found.phone || prev.buyer_phone,
     }))
   }
@@ -561,8 +572,15 @@ export function InvoicesPage({
       ...prev,
       buyer_name: upper,
       patient_id: matched ? matched.id : prev.patient_id,
+      buyer_company:
+        matched?.company_name && !prev.buyer_company ? matched.company_name : prev.buyer_company,
+      buyer_tax_code:
+        matched?.tax_code && !prev.buyer_tax_code ? matched.tax_code : prev.buyer_tax_code,
       buyer_cccd: matched?.cccd && !prev.buyer_cccd ? matched.cccd : prev.buyer_cccd,
-      buyer_address: matched?.address && !prev.buyer_address ? matched.address : prev.buyer_address,
+      buyer_address:
+        (matched?.company_address || matched?.address) && !prev.buyer_address
+          ? matched.company_address || matched.address || ''
+          : prev.buyer_address,
       buyer_phone: matched?.phone && !prev.buyer_phone ? matched.phone : prev.buyer_phone,
     }))
   }

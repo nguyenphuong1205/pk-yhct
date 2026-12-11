@@ -26,6 +26,7 @@ import {
   validateStrongPassword,
 } from '../lib/format'
 import { INVOICE_PROVIDERS, INVOICE_TYPES, VAT_RATES } from '../lib/invoiceUtils'
+import { VIETNAM_BANKS, resolveBankBin } from '../lib/vietQr'
 import type { Clinic, Profile } from '../types/database'
 
 interface SettingsPageProps {
@@ -676,17 +677,40 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-stone-700">Tên ngân hàng</label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-stone-700">
+                  Tên ngân hàng (dùng cho mã VietQR)
+                </label>
+                {invoiceSettingsForm.bank_name.trim() && (
+                  resolveBankBin(invoiceSettingsForm.bank_name) ? (
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                      VietQR BIN: {resolveBankBin(invoiceSettingsForm.bank_name)}
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 ring-1 ring-amber-200">
+                      Chưa nhận diện mã BIN
+                    </span>
+                  )
+                )}
+              </div>
               <input
                 type="text"
+                list="vietnam-banks-list"
                 disabled={!isManager}
                 value={invoiceSettingsForm.bank_name}
                 onChange={(e) =>
                   setInvoiceSettingsForm({ ...invoiceSettingsForm, bank_name: e.target.value })
                 }
-                placeholder="VD: Vietcombank - CN Hà Nội"
+                placeholder="Chọn hoặc nhập tên ngân hàng (VD: Vietcombank)"
                 className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600 disabled:bg-stone-50 disabled:text-stone-600"
               />
+              <datalist id="vietnam-banks-list">
+                {VIETNAM_BANKS.map((bank) => (
+                  <option key={bank.bin} value={bank.shortName}>
+                    {bank.name} ({bank.bin})
+                  </option>
+                ))}
+              </datalist>
             </div>
           </div>
 

@@ -162,12 +162,16 @@ export type Database = {
           consultation_fee: number
           created_at: string
           dosage_days: number
+          exam_status: string
+          follow_up_at: string | null
           formula_name: string | null
+          icd_diagnoses: Json
           id: number
           notes: string | null
           patient_id: number
           payment_method: string
           payment_status: string
+          room: string
           symptoms: string | null
           tcm_diagnosis: string | null
           tongue_pulse: string | null
@@ -177,6 +181,7 @@ export type Database = {
           usage_instructions: string | null
           user_id: string
           visit_date: string
+          vital_signs: Json
         }
         Insert: {
           appointment_id?: number | null
@@ -184,12 +189,16 @@ export type Database = {
           consultation_fee?: number
           created_at?: string
           dosage_days?: number
+          exam_status?: string
+          follow_up_at?: string | null
           formula_name?: string | null
+          icd_diagnoses?: Json
           id?: never
           notes?: string | null
           patient_id: number
           payment_method?: string
           payment_status?: string
+          room?: string
           symptoms?: string | null
           tcm_diagnosis?: string | null
           tongue_pulse?: string | null
@@ -199,6 +208,7 @@ export type Database = {
           usage_instructions?: string | null
           user_id?: string
           visit_date?: string
+          vital_signs?: Json
         }
         Update: {
           appointment_id?: number | null
@@ -206,12 +216,16 @@ export type Database = {
           consultation_fee?: number
           created_at?: string
           dosage_days?: number
+          exam_status?: string
+          follow_up_at?: string | null
           formula_name?: string | null
+          icd_diagnoses?: Json
           id?: never
           notes?: string | null
           patient_id?: number
           payment_method?: string
           payment_status?: string
+          room?: string
           symptoms?: string | null
           tcm_diagnosis?: string | null
           tongue_pulse?: string | null
@@ -221,6 +235,7 @@ export type Database = {
           usage_instructions?: string | null
           user_id?: string
           visit_date?: string
+          vital_signs?: Json
         }
         Relationships: [
           {
@@ -244,6 +259,8 @@ export type Database = {
           address: string | null
           cccd: string | null
           clinic_id: number
+          company_address: string | null
+          company_name: string | null
           constitution: string
           created_at: string
           date_of_birth: string | null
@@ -254,6 +271,7 @@ export type Database = {
           notes: string | null
           patient_code: string
           phone: string | null
+          tax_code: string | null
           updated_at: string
           user_id: string
         }
@@ -261,6 +279,8 @@ export type Database = {
           address?: string | null
           cccd?: string | null
           clinic_id?: number
+          company_address?: string | null
+          company_name?: string | null
           constitution?: string
           created_at?: string
           date_of_birth?: string | null
@@ -271,6 +291,7 @@ export type Database = {
           notes?: string | null
           patient_code: string
           phone?: string | null
+          tax_code?: string | null
           updated_at?: string
           user_id?: string
         }
@@ -278,6 +299,8 @@ export type Database = {
           address?: string | null
           cccd?: string | null
           clinic_id?: number
+          company_address?: string | null
+          company_name?: string | null
           constitution?: string
           created_at?: string
           date_of_birth?: string | null
@@ -288,6 +311,7 @@ export type Database = {
           notes?: string | null
           patient_code?: string
           phone?: string | null
+          tax_code?: string | null
           updated_at?: string
           user_id?: string
         }
@@ -875,6 +899,237 @@ export type Database = {
           },
         ]
       }
+      diseases: {
+        Row: {
+          catalog_type: string
+          chapter_code: string | null
+          clinic_id: number
+          coding_guidance: string | null
+          created_at: string
+          dagger_asterisk: string | null
+          description: string
+          disease_group: string | null
+          group_code: string | null
+          group_name: string | null
+          icd_code: string
+          id: number
+          is_active: boolean
+          is_chronic: boolean
+          is_custom: boolean
+          is_favorite: boolean
+          is_leaf: boolean
+          mortality_only: boolean
+          name_en: string | null
+          name_vi: string
+          not_primary_diagnosis: boolean
+          notes: string | null
+          replaced_by: string | null
+          section_id: string | null
+          sex_restriction: string | null
+          source_standard: string
+          superseded: boolean
+          type_code: string | null
+          updated_at: string
+          user_id: string
+          yhct_name: string | null
+        }
+        Insert: {
+          catalog_type?: string
+          chapter_code?: string | null
+          clinic_id?: number
+          coding_guidance?: string | null
+          created_at?: string
+          dagger_asterisk?: string | null
+          description?: string
+          disease_group?: string | null
+          group_code?: string | null
+          group_name?: string | null
+          icd_code: string
+          id?: never
+          is_active?: boolean
+          is_chronic?: boolean
+          is_custom?: boolean
+          is_favorite?: boolean
+          is_leaf?: boolean
+          mortality_only?: boolean
+          name_en?: string | null
+          name_vi: string
+          not_primary_diagnosis?: boolean
+          notes?: string | null
+          replaced_by?: string | null
+          section_id?: string | null
+          sex_restriction?: string | null
+          source_standard?: string
+          superseded?: boolean
+          type_code?: string | null
+          updated_at?: string
+          user_id?: string
+          yhct_name?: string | null
+        }
+        Update: {
+          catalog_type?: string
+          chapter_code?: string | null
+          clinic_id?: number
+          coding_guidance?: string | null
+          created_at?: string
+          dagger_asterisk?: string | null
+          description?: string
+          disease_group?: string | null
+          group_code?: string | null
+          group_name?: string | null
+          icd_code?: string
+          id?: never
+          is_active?: boolean
+          is_chronic?: boolean
+          is_custom?: boolean
+          is_favorite?: boolean
+          is_leaf?: boolean
+          mortality_only?: boolean
+          name_en?: string | null
+          name_vi?: string
+          not_primary_diagnosis?: boolean
+          notes?: string | null
+          replaced_by?: string | null
+          section_id?: string | null
+          sex_restriction?: string | null
+          source_standard?: string
+          superseded?: boolean
+          type_code?: string | null
+          updated_at?: string
+          user_id?: string
+          yhct_name?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'diseases_clinic_id_fkey'
+            columns: ['clinic_id']
+            isOneToOne: false
+            referencedRelation: 'clinics'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      outpatient_medical_charts: {
+        Row: {
+          admission_date: string
+          archive_number: string | null
+          chart_number: string
+          clinic_id: number
+          created_at: string
+          department: string | null
+          discharge_date: string | null
+          form_data: Json
+          id: number
+          main_diagnosis_yhct: string | null
+          main_diagnosis_yhct_code: string | null
+          main_diagnosis_yhhd: string | null
+          main_diagnosis_yhhd_code: string | null
+          patient_id: number
+          room: string | null
+          status: string
+          treatment_result: string | null
+          treatment_sheets: Json
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          admission_date?: string
+          archive_number?: string | null
+          chart_number: string
+          clinic_id?: number
+          created_at?: string
+          department?: string | null
+          discharge_date?: string | null
+          form_data?: Json
+          id?: never
+          main_diagnosis_yhct?: string | null
+          main_diagnosis_yhct_code?: string | null
+          main_diagnosis_yhhd?: string | null
+          main_diagnosis_yhhd_code?: string | null
+          patient_id: number
+          room?: string | null
+          status?: string
+          treatment_result?: string | null
+          treatment_sheets?: Json
+          updated_at?: string
+          user_id?: string
+        }
+        Update: {
+          admission_date?: string
+          archive_number?: string | null
+          chart_number?: string
+          clinic_id?: number
+          created_at?: string
+          department?: string | null
+          discharge_date?: string | null
+          form_data?: Json
+          id?: never
+          main_diagnosis_yhct?: string | null
+          main_diagnosis_yhct_code?: string | null
+          main_diagnosis_yhhd?: string | null
+          main_diagnosis_yhhd_code?: string | null
+          patient_id?: number
+          room?: string | null
+          status?: string
+          treatment_result?: string | null
+          treatment_sheets?: Json
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'outpatient_medical_charts_patient_id_fkey'
+            columns: ['patient_id']
+            isOneToOne: false
+            referencedRelation: 'patients'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      clinical_templates: {
+        Row: {
+          clinic_id: number
+          created_at: string
+          icd_diagnoses: Json
+          id: number
+          name: string
+          other_orders: string | null
+          progression: string | null
+          treatment_principle: string | null
+          user_id: string
+        }
+        Insert: {
+          clinic_id?: number
+          created_at?: string
+          icd_diagnoses?: Json
+          id?: never
+          name: string
+          other_orders?: string | null
+          progression?: string | null
+          treatment_principle?: string | null
+          user_id?: string
+        }
+        Update: {
+          clinic_id?: number
+          created_at?: string
+          icd_diagnoses?: Json
+          id?: never
+          name?: string
+          other_orders?: string | null
+          progression?: string | null
+          treatment_principle?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'clinical_templates_clinic_id_fkey'
+            columns: ['clinic_id']
+            isOneToOne: false
+            referencedRelation: 'clinics'
+            referencedColumns: ['id']
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -902,6 +1157,12 @@ export type Database = {
         }
         Returns: number | null
       }
+      lookup_public_invoice: {
+        Args: {
+          p_code: string
+        }
+        Returns: Json
+      }
     }
     Enums: {
       [_ in never]: never
@@ -926,3 +1187,7 @@ export type RecordTreatment = Database['public']['Tables']['record_treatments'][
 export type ClinicInvoiceSettings = Database['public']['Tables']['clinic_invoice_settings']['Row']
 export type Invoice = Database['public']['Tables']['invoices']['Row']
 export type InvoiceItem = Database['public']['Tables']['invoice_items']['Row']
+export type Disease = Database['public']['Tables']['diseases']['Row']
+export type OutpatientMedicalChart =
+  Database['public']['Tables']['outpatient_medical_charts']['Row']
+export type ClinicalTemplate = Database['public']['Tables']['clinical_templates']['Row']

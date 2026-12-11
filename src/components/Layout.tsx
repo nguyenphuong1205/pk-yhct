@@ -1,9 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   Activity,
+  BookOpen,
   CalendarDays,
+  ChevronDown,
+  ChevronRight,
   ClipboardList,
+  Database,
   FileHeart,
   Leaf,
   LayoutDashboard,
@@ -25,24 +29,41 @@ export type NavKey =
   | 'invoices'
   | 'herbs'
   | 'treatments'
+  | 'diseases'
   | 'settings'
 
 interface NavItem {
   key: NavKey
   label: string
   icon: typeof LayoutDashboard
+  parentLabel?: string
 }
 
-const NAV_ITEMS: NavItem[] = [
+const DATA_SUB_ITEMS: NavItem[] = [
+  { key: 'treatments', label: 'Thủ thuật YHCT', icon: Activity, parentLabel: 'Dữ liệu' },
+  { key: 'diseases', label: 'Danh mục bệnh tật', icon: BookOpen, parentLabel: 'Dữ liệu' },
+]
+
+const PRIMARY_NAV_ITEMS: NavItem[] = [
   { key: 'dashboard', label: 'Tổng quan', icon: LayoutDashboard },
   { key: 'patients', label: 'Bệnh nhân', icon: Users },
   { key: 'appointments', label: 'Lịch hẹn', icon: CalendarDays },
-  { key: 'records', label: 'Khám & Kê đơn', icon: ClipboardList },
+  { key: 'records', label: 'Phòng khám', icon: ClipboardList },
   { key: 'history', label: 'Hồ sơ bệnh án', icon: FileHeart },
   { key: 'invoices', label: 'Hóa đơn điện tử', icon: Receipt },
   { key: 'herbs', label: 'Kho thuốc & Vật tư', icon: Leaf },
-  { key: 'treatments', label: 'Thủ thuật YHCT', icon: Activity },
-  { key: 'settings', label: 'Cài đặt phòng khám', icon: Settings },
+]
+
+const SETTINGS_NAV_ITEM: NavItem = {
+  key: 'settings',
+  label: 'Cài đặt phòng khám',
+  icon: Settings,
+}
+
+const ALL_NAV_ITEMS: NavItem[] = [
+  ...PRIMARY_NAV_ITEMS,
+  ...DATA_SUB_ITEMS,
+  SETTINGS_NAV_ITEM,
 ]
 
 interface LayoutProps {
@@ -55,8 +76,16 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
   const { profile, clinic, user, signOut } = useAuth()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
+  const isDataSectionActive = DATA_SUB_ITEMS.some((item) => item.key === activeNav)
+  const [dataMenuOpen, setDataMenuOpen] = useState(isDataSectionActive)
 
-  const currentNav = NAV_ITEMS.find((n) => n.key === activeNav) ?? NAV_ITEMS[0]
+  useEffect(() => {
+    if (isDataSectionActive) {
+      setDataMenuOpen(true)
+    }
+  }, [isDataSectionActive])
+
+  const currentNav = ALL_NAV_ITEMS.find((n) => n.key === activeNav) ?? PRIMARY_NAV_ITEMS[0]
   const clinicName = clinic?.name || profile?.clinic_name || 'Phòng chẩn trị YHCT Minh Quân'
   const clinicLogo = clinic?.logo_url || '/logo-minh-quan.jpg'
   const doctorName = profile?.full_name || user?.email?.split('@')[0] || 'Bác sĩ YHCT'
@@ -89,7 +118,7 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
       </div>
 
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-        {NAV_ITEMS.map((item) => {
+        {PRIMARY_NAV_ITEMS.map((item) => {
           const Icon = item.icon
           const active = activeNav === item.key
           return (
@@ -108,6 +137,84 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
             </button>
           )
         })}
+
+        {/* Collapsible "Dữ liệu" Menu Group */}
+        <div className="space-y-1">
+          <button
+            type="button"
+            onClick={() => setDataMenuOpen((prev) => !prev)}
+            className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+              isDataSectionActive
+                ? 'bg-emerald-50 text-emerald-900'
+                : 'text-stone-600 hover:bg-emerald-50/70 hover:text-emerald-900'
+            }`}
+          >
+            <span className="flex min-w-0 items-center gap-3">
+              <Database
+                className={`h-4.5 w-4.5 shrink-0 ${
+                  isDataSectionActive ? 'text-emerald-700' : 'text-stone-400'
+                }`}
+              />
+              <span className="truncate">Dữ liệu</span>
+            </span>
+            {dataMenuOpen ? (
+              <ChevronDown className="h-4 w-4 shrink-0 text-stone-400" />
+            ) : (
+              <ChevronRight className="h-4 w-4 shrink-0 text-stone-400" />
+            )}
+          </button>
+
+          {dataMenuOpen && (
+            <div className="ml-4 space-y-1 border-l border-stone-200/80 pl-2.5">
+              {DATA_SUB_ITEMS.map((sub) => {
+                const SubIcon = sub.icon
+                const active = activeNav === sub.key
+                return (
+                  <button
+                    key={sub.key}
+                    type="button"
+                    onClick={() => handleNavClick(sub.key)}
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium transition ${
+                      active
+                        ? 'bg-emerald-700 text-white shadow-sm'
+                        : 'text-stone-600 hover:bg-emerald-50/70 hover:text-emerald-900'
+                    }`}
+                  >
+                    <SubIcon
+                      className={`h-4 w-4 shrink-0 ${
+                        active ? 'text-emerald-100' : 'text-stone-400'
+                      }`}
+                    />
+                    <span className="truncate">{sub.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Settings */}
+        {(() => {
+          const SettingsIcon = SETTINGS_NAV_ITEM.icon
+          const active = activeNav === SETTINGS_NAV_ITEM.key
+          return (
+            <button
+              key={SETTINGS_NAV_ITEM.key}
+              type="button"
+              onClick={() => handleNavClick(SETTINGS_NAV_ITEM.key)}
+              className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+                active
+                  ? 'bg-emerald-700 text-white shadow-sm'
+                  : 'text-stone-600 hover:bg-emerald-50/70 hover:text-emerald-900'
+              }`}
+            >
+              <SettingsIcon
+                className={`h-4.5 w-4.5 shrink-0 ${active ? 'text-emerald-100' : 'text-stone-400'}`}
+              />
+              <span className="truncate">{SETTINGS_NAV_ITEM.label}</span>
+            </button>
+          )
+        })()}
       </nav>
 
       <div className="border-t border-stone-200/80 p-3">
@@ -178,6 +285,7 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
                 {currentNav.label}
               </h1>
               <p className="hidden text-xs text-stone-500 sm:block">
+                {currentNav.parentLabel ? `${currentNav.parentLabel} • ` : ''}
                 {clinicName} • {profile?.role || 'Bác sĩ'}
               </p>
             </div>
@@ -201,7 +309,13 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main
+          className={
+            activeNav === 'records'
+              ? 'w-full flex-1 px-2.5 py-2.5 sm:px-3'
+              : 'mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8'
+          }
+        >
           {children}
         </main>
       </div>
