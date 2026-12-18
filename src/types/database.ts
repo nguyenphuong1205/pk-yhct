@@ -161,6 +161,7 @@ export type Database = {
           clinic_id: number
           consultation_fee: number
           created_at: string
+          doctor_name: string | null
           dosage_days: number
           exam_status: string
           follow_up_at: string | null
@@ -177,6 +178,7 @@ export type Database = {
           tongue_pulse: string | null
           total_amount: number
           treatment_principle: string | null
+          treatment_sheet_id: number | null
           updated_at: string
           usage_instructions: string | null
           user_id: string
@@ -188,6 +190,7 @@ export type Database = {
           clinic_id?: number
           consultation_fee?: number
           created_at?: string
+          doctor_name?: string | null
           dosage_days?: number
           exam_status?: string
           follow_up_at?: string | null
@@ -204,6 +207,7 @@ export type Database = {
           tongue_pulse?: string | null
           total_amount?: number
           treatment_principle?: string | null
+          treatment_sheet_id?: number | null
           updated_at?: string
           usage_instructions?: string | null
           user_id?: string
@@ -215,6 +219,7 @@ export type Database = {
           clinic_id?: number
           consultation_fee?: number
           created_at?: string
+          doctor_name?: string | null
           dosage_days?: number
           exam_status?: string
           follow_up_at?: string | null
@@ -231,6 +236,7 @@ export type Database = {
           tongue_pulse?: string | null
           total_amount?: number
           treatment_principle?: string | null
+          treatment_sheet_id?: number | null
           updated_at?: string
           usage_instructions?: string | null
           user_id?: string
@@ -252,23 +258,41 @@ export type Database = {
             referencedRelation: 'patients'
             referencedColumns: ['id']
           },
+          {
+            foreignKeyName: 'medical_records_treatment_sheet_id_fkey'
+            columns: ['treatment_sheet_id']
+            isOneToOne: false
+            referencedRelation: 'treatment_sheets'
+            referencedColumns: ['id']
+          },
         ]
       }
       patients: {
         Row: {
           address: string | null
+          address_house_no: string | null
+          address_province: string | null
+          address_street: string | null
+          address_ward: string | null
           cccd: string | null
           clinic_id: number
           company_address: string | null
+          company_house_no: string | null
           company_name: string | null
+          company_province: string | null
+          company_street: string | null
+          company_ward: string | null
           constitution: string
           created_at: string
           date_of_birth: string | null
+          ethnicity: string | null
           full_name: string
           gender: string
           id: number
           medical_history: string | null
+          nationality: string | null
           notes: string | null
+          occupation: string | null
           patient_code: string
           phone: string | null
           tax_code: string | null
@@ -277,18 +301,29 @@ export type Database = {
         }
         Insert: {
           address?: string | null
+          address_house_no?: string | null
+          address_province?: string | null
+          address_street?: string | null
+          address_ward?: string | null
           cccd?: string | null
           clinic_id?: number
           company_address?: string | null
+          company_house_no?: string | null
           company_name?: string | null
+          company_province?: string | null
+          company_street?: string | null
+          company_ward?: string | null
           constitution?: string
           created_at?: string
           date_of_birth?: string | null
+          ethnicity?: string | null
           full_name: string
           gender: string
           id?: never
           medical_history?: string | null
+          nationality?: string | null
           notes?: string | null
+          occupation?: string | null
           patient_code: string
           phone?: string | null
           tax_code?: string | null
@@ -297,18 +332,29 @@ export type Database = {
         }
         Update: {
           address?: string | null
+          address_house_no?: string | null
+          address_province?: string | null
+          address_street?: string | null
+          address_ward?: string | null
           cccd?: string | null
           clinic_id?: number
           company_address?: string | null
+          company_house_no?: string | null
           company_name?: string | null
+          company_province?: string | null
+          company_street?: string | null
+          company_ward?: string | null
           constitution?: string
           created_at?: string
           date_of_birth?: string | null
+          ethnicity?: string | null
           full_name?: string
           gender?: string
           id?: never
           medical_history?: string | null
+          nationality?: string | null
           notes?: string | null
+          occupation?: string | null
           patient_code?: string
           phone?: string | null
           tax_code?: string | null
@@ -322,6 +368,7 @@ export type Database = {
           clinic_id: number
           created_at: string
           dosage_grams: number
+          formula_item_id: number | null
           herb_id: number | null
           herb_name: string
           id: number
@@ -334,6 +381,7 @@ export type Database = {
           clinic_id?: number
           created_at?: string
           dosage_grams: number
+          formula_item_id?: number | null
           herb_id?: number | null
           herb_name: string
           id?: never
@@ -346,6 +394,7 @@ export type Database = {
           clinic_id?: number
           created_at?: string
           dosage_grams?: number
+          formula_item_id?: number | null
           herb_id?: number | null
           herb_name?: string
           id?: never
@@ -355,6 +404,13 @@ export type Database = {
           user_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: 'prescription_items_formula_item_id_fkey'
+            columns: ['formula_item_id']
+            isOneToOne: false
+            referencedRelation: 'herbal_formula_items'
+            referencedColumns: ['id']
+          },
           {
             foreignKeyName: 'prescription_items_herb_id_fkey'
             columns: ['herb_id']
@@ -1130,6 +1186,205 @@ export type Database = {
           },
         ]
       }
+      chart_diseases: {
+        Row: {
+          chart_id: number
+          clinic_id: number
+          created_at: string
+          disease_id: number
+          id: number
+          is_primary: boolean
+          user_id: string
+        }
+        Insert: {
+          chart_id: number
+          clinic_id?: number
+          created_at?: string
+          disease_id: number
+          id?: never
+          is_primary?: boolean
+          user_id?: string
+        }
+        Update: {
+          chart_id?: number
+          clinic_id?: number
+          created_at?: string
+          disease_id?: number
+          id?: never
+          is_primary?: boolean
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'chart_diseases_chart_id_fkey'
+            columns: ['chart_id']
+            isOneToOne: false
+            referencedRelation: 'outpatient_medical_charts'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'chart_diseases_clinic_id_fkey'
+            columns: ['clinic_id']
+            isOneToOne: false
+            referencedRelation: 'clinics'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'chart_diseases_disease_id_fkey'
+            columns: ['disease_id']
+            isOneToOne: false
+            referencedRelation: 'diseases'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      treatment_sheets: {
+        Row: {
+          bed: string | null
+          chart_id: number
+          clinic_id: number
+          created_at: string
+          doctor_name: string | null
+          id: number
+          sheet_number: number
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          bed?: string | null
+          chart_id: number
+          clinic_id?: number
+          created_at?: string
+          doctor_name?: string | null
+          id?: never
+          sheet_number?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Update: {
+          bed?: string | null
+          chart_id?: number
+          clinic_id?: number
+          created_at?: string
+          doctor_name?: string | null
+          id?: never
+          sheet_number?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'treatment_sheets_chart_id_fkey'
+            columns: ['chart_id']
+            isOneToOne: true
+            referencedRelation: 'outpatient_medical_charts'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'treatment_sheets_clinic_id_fkey'
+            columns: ['clinic_id']
+            isOneToOne: false
+            referencedRelation: 'clinics'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      herbal_formulas: {
+        Row: {
+          clinic_id: number
+          created_at: string
+          decoction_instructions: string | null
+          description: string | null
+          id: number
+          name: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          clinic_id?: number
+          created_at?: string
+          decoction_instructions?: string | null
+          description?: string | null
+          id?: never
+          name: string
+          updated_at?: string
+          user_id?: string
+        }
+        Update: {
+          clinic_id?: number
+          created_at?: string
+          decoction_instructions?: string | null
+          description?: string | null
+          id?: never
+          name?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'herbal_formulas_clinic_id_fkey'
+            columns: ['clinic_id']
+            isOneToOne: false
+            referencedRelation: 'clinics'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      herbal_formula_items: {
+        Row: {
+          clinic_id: number
+          created_at: string
+          default_grams: number
+          formula_id: number
+          herb_id: number
+          id: number
+          notes: string | null
+          user_id: string
+        }
+        Insert: {
+          clinic_id?: number
+          created_at?: string
+          default_grams?: number
+          formula_id: number
+          herb_id: number
+          id?: never
+          notes?: string | null
+          user_id?: string
+        }
+        Update: {
+          clinic_id?: number
+          created_at?: string
+          default_grams?: number
+          formula_id?: number
+          herb_id?: number
+          id?: never
+          notes?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'herbal_formula_items_clinic_id_fkey'
+            columns: ['clinic_id']
+            isOneToOne: false
+            referencedRelation: 'clinics'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'herbal_formula_items_formula_id_fkey'
+            columns: ['formula_id']
+            isOneToOne: false
+            referencedRelation: 'herbal_formulas'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'herbal_formula_items_herb_id_fkey'
+            columns: ['herb_id']
+            isOneToOne: false
+            referencedRelation: 'herbs'
+            referencedColumns: ['id']
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -1191,3 +1446,7 @@ export type Disease = Database['public']['Tables']['diseases']['Row']
 export type OutpatientMedicalChart =
   Database['public']['Tables']['outpatient_medical_charts']['Row']
 export type ClinicalTemplate = Database['public']['Tables']['clinical_templates']['Row']
+export type ChartDisease = Database['public']['Tables']['chart_diseases']['Row']
+export type TreatmentSheet = Database['public']['Tables']['treatment_sheets']['Row']
+export type HerbalFormula = Database['public']['Tables']['herbal_formulas']['Row']
+export type HerbalFormulaItem = Database['public']['Tables']['herbal_formula_items']['Row']

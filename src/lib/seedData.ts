@@ -267,7 +267,7 @@ export async function seedSampleClinicData(userId: string) {
           patient_id: patients[1].id,
           appointment_at: mkTime(2.5),
           visit_type: 'Châm cứu - Trị liệu',
-          status: 'Đang khám',
+          status: 'Đang điều trị',
           reason: 'Điện châm & cứu ngải vùng thắt lưng buổi thứ 4',
         },
         {

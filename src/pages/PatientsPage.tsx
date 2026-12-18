@@ -1,9 +1,20 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Edit2, Eye, Plus, Search, Trash2, UserPlus, Phone, MapPin } from 'lucide-react'
+import {
+  Edit2,
+  Eye,
+  Plus,
+  Search,
+  Stethoscope,
+  Trash2,
+  UserPlus,
+  Phone,
+  MapPin,
+} from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { Modal } from '../components/Modal'
+import { CLINIC_ROOMS } from '../components/ClinicWorkbenchModals'
 import { VietnamAddressInput } from '../components/VietnamAddressInput'
 import {
   calculateAge,
@@ -45,7 +56,7 @@ const emptyForm = (nextCode: string): PatientFormState => ({
 })
 
 export function PatientsPage({ onNotify }: PatientsPageProps) {
-  const { user, isManager } = useAuth()
+  const { user, profile, isManager } = useAuth()
   const [patients, setPatients] = useState<Patient[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -59,6 +70,11 @@ export function PatientsPage({ onNotify }: PatientsPageProps) {
   const [detailPatient, setDetailPatient] = useState<Patient | null>(null)
   const [detailRecords, setDetailRecords] = useState<MedicalRecord[]>([])
   const [detailLoading, setDetailLoading] = useState(false)
+
+  const [receivePatient, setReceivePatient] = useState<Patient | null>(null)
+  const [receiveRoom, setReceiveRoom] = useState(CLINIC_ROOMS[0])
+  const [receiveStatus, setReceiveStatus] = useState<'Chờ khám' | 'Đang điều trị'>('Chờ khám')
+  const [receiving, setReceiving] = useState(false)
 
   const loadPatients = useCallback(async () => {
     setLoading(true)
@@ -125,6 +141,45 @@ export function PatientsPage({ onNotify }: PatientsPageProps) {
       .order('visit_date', { ascending: false })
     setDetailRecords(data ?? [])
     setDetailLoading(false)
+  }
+
+  const openReceiveModal = (patient: Patient) => {
+    setReceivePatient(patient)
+    setReceiveRoom(CLINIC_ROOMS[0])
+    setReceiveStatus('Chờ khám')
+  }
+
+  const handleConfirmReceive = async () => {
+    if (!user || !receivePatient) return
+    setReceiving(true)
+    try {
+      const { error } = await supabase.from('medical_records').insert({
+        user_id: user.id,
+        patient_id: receivePatient.id,
+        appointment_id: null,
+        visit_date: new Date().toISOString(),
+        room: receiveRoom,
+        exam_status: receiveStatus,
+        doctor_name: profile?.full_name || null,
+        consultation_fee: 0,
+        total_amount: 0,
+        dosage_days: 0,
+        payment_method: 'Tiền mặt',
+        payment_status: 'Chưa thanh toán',
+      })
+      if (error) throw error
+      onNotify(
+        `Đã nhận bệnh nhân ${receivePatient.full_name} vào ${receiveRoom} (${receiveStatus}).`
+      )
+      setReceivePatient(null)
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Không thể tiếp nhận bệnh nhân.',
+        'error'
+      )
+    } finally {
+      setReceiving(false)
+    }
   }
 
   const handleSave = async (e: FormEvent) => {
@@ -321,6 +376,15 @@ export function PatientsPage({ onNotify }: PatientsPageProps) {
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
+                            onClick={() => openReceiveModal(p)}
+                            title="Nhận bệnh"
+                            aria-label="Nhận bệnh"
+                            className="rounded-lg p-1.5 text-stone-500 hover:bg-emerald-50 hover:text-emerald-700"
+                          >
+                            <Stethoscope className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => openDetailModal(p)}
                             title="Xem lịch sử khám"
                             className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-emerald-700"
@@ -370,6 +434,15 @@ export function PatientsPage({ onNotify }: PatientsPageProps) {
                       </p>
                     </div>
                     <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openReceiveModal(p)}
+                        title="Nhận bệnh"
+                        aria-label="Nhận bệnh"
+                        className="rounded-lg p-2 text-stone-500 hover:bg-emerald-50 hover:text-emerald-700"
+                      >
+                        <Stethoscope className="h-4 w-4" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => openDetailModal(p)}
@@ -672,6 +745,83 @@ export function PatientsPage({ onNotify }: PatientsPageProps) {
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Receive Patient Modal */}
+      <Modal
+        open={Boolean(receivePatient)}
+        onClose={() => setReceivePatient(null)}
+        title="Nhận bệnh nhân"
+        subtitle="Tiếp nhận bệnh nhân vào danh sách khám của phòng khám"
+        maxWidthClass="max-w-lg"
+      >
+        {receivePatient && (
+          <div className="space-y-4">
+            <div className="rounded-xl bg-emerald-50/70 p-3.5 ring-1 ring-emerald-200/80">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-xs font-bold text-emerald-800">
+                  {receivePatient.patient_code}
+                </span>
+                <span className="text-sm font-bold text-stone-900">
+                  {receivePatient.full_name}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-stone-600">
+                {receivePatient.gender} • {calculateAge(receivePatient.date_of_birth)}
+                {receivePatient.phone ? ` • SĐT: ${receivePatient.phone}` : ''}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-stone-700">Phòng khám</label>
+                <select
+                  value={receiveRoom}
+                  onChange={(e) => setReceiveRoom(e.target.value)}
+                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600"
+                >
+                  {CLINIC_ROOMS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-stone-700">Trạng thái</label>
+                <select
+                  value={receiveStatus}
+                  onChange={(e) =>
+                    setReceiveStatus(e.target.value as 'Chờ khám' | 'Đang điều trị')
+                  }
+                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600"
+                >
+                  <option value="Chờ khám">Chờ khám</option>
+                  <option value="Đang điều trị">Đang điều trị</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-stone-200 pt-3">
+              <button
+                type="button"
+                onClick={() => setReceivePatient(null)}
+                className="rounded-xl border border-stone-200 px-4 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={receiving}
+                onClick={() => void handleConfirmReceive()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+              >
+                <Stethoscope className="h-3.5 w-3.5" />
+                {receiving ? 'Đang xử lý...' : 'Nhận bệnh'}
+              </button>
             </div>
           </div>
         )}

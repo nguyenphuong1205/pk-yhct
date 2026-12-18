@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, Phone, Search, X } from 'lucide-react'
+import { Check, ChevronDown, Phone, Search, UserPlus, X } from 'lucide-react'
 import type { Patient } from '../types/database'
 
 interface PatientSearchSelectProps {
@@ -8,6 +8,7 @@ interface PatientSearchSelectProps {
   onChange: (patientId: string) => void
   placeholder?: string
   required?: boolean
+  onCreateNew?: (initialQuery: string) => void
 }
 
 function normalizeVietnamese(str: string): string {
@@ -30,6 +31,7 @@ export function PatientSearchSelect({
   onChange,
   placeholder = 'Tìm theo tên, số điện thoại hoặc mã BN...',
   required = false,
+  onCreateNew,
 }: PatientSearchSelectProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -155,49 +157,85 @@ export function PatientSearchSelect({
       {open && (
         <div className="absolute z-40 mt-1.5 w-full overflow-hidden rounded-xl border border-stone-200 bg-white shadow-lg">
           {filteredPatients.length === 0 ? (
-            <div className="px-4 py-5 text-center text-xs text-stone-500">
-              {patients.length === 0
-                ? 'Chưa có bệnh nhân nào. Hãy thêm bệnh nhân trước.'
-                : `Không tìm thấy bệnh nhân khớp với "${query}".`}
+            <div className="space-y-2.5 px-4 py-5 text-center">
+              <p className="text-xs text-stone-500">
+                {patients.length === 0
+                  ? 'Chưa có bệnh nhân nào trong danh sách.'
+                  : `Không tìm thấy bệnh nhân khớp với "${query}".`}
+              </p>
+              {onCreateNew && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const currentQuery = query.trim()
+                    setOpen(false)
+                    setQuery('')
+                    onCreateNew(currentQuery)
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Tạo Bệnh Nhân mới
+                </button>
+              )}
             </div>
           ) : (
-            <ul className="max-h-60 divide-y divide-stone-100 overflow-y-auto py-1">
-              {filteredPatients.map((p) => {
-                const isSelected = String(p.id) === value
-                return (
-                  <li key={p.id}>
-                    <button
-                      type="button"
-                      onClick={() => handleSelect(p)}
-                      className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-sm transition ${
-                        isSelected
-                          ? 'bg-emerald-50/90 text-emerald-950'
-                          : 'text-stone-800 hover:bg-stone-50'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-xs font-semibold text-emerald-800">
-                            {p.patient_code}
-                          </span>
-                          <span className="truncate font-semibold">{p.full_name}</span>
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-stone-500">
-                          {p.phone && (
-                            <span className="inline-flex items-center gap-1">
-                              <Phone className="h-3 w-3 text-stone-400" />
-                              {p.phone}
+            <>
+              <ul className="max-h-56 divide-y divide-stone-100 overflow-y-auto py-1">
+                {filteredPatients.map((p) => {
+                  const isSelected = String(p.id) === value
+                  return (
+                    <li key={p.id}>
+                      <button
+                        type="button"
+                        onClick={() => handleSelect(p)}
+                        className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-sm transition ${
+                          isSelected
+                            ? 'bg-emerald-50/90 text-emerald-950'
+                            : 'text-stone-800 hover:bg-stone-50'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-xs font-semibold text-emerald-800">
+                              {p.patient_code}
                             </span>
-                          )}
-                          <span>• Thể chất: {p.constitution}</span>
+                            <span className="truncate font-semibold">{p.full_name}</span>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-stone-500">
+                            {p.phone && (
+                              <span className="inline-flex items-center gap-1">
+                                <Phone className="h-3 w-3 text-stone-400" />
+                                {p.phone}
+                              </span>
+                            )}
+                            <span>{p.gender}</span>
+                          </div>
                         </div>
-                      </div>
-                      {isSelected && <Check className="h-4 w-4 shrink-0 text-emerald-700" />}
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
+                        {isSelected && <Check className="h-4 w-4 shrink-0 text-emerald-700" />}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+              {onCreateNew && (
+                <div className="border-t border-stone-100 bg-stone-50/80 px-3 py-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const currentQuery = query.trim()
+                      setOpen(false)
+                      setQuery('')
+                      onCreateNew(currentQuery)
+                    }}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-50"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    Tạo Bệnh Nhân mới
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       )}

@@ -7,14 +7,16 @@ import {
   Database,
   Leaf,
   Sparkles,
+  UserPlus,
   Users,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
-import { formatCurrency, formatDateTime } from '../lib/format'
+import { compareVi, formatCurrency, formatDateTime } from '../lib/format'
 import { seedSampleClinicData } from '../lib/seedData'
+import { ReceivePatientModal } from '../components/ClinicWorkbenchModals'
 import type { NavKey } from '../components/Layout'
-import type { Appointment, Herb, MedicalRecord } from '../types/database'
+import type { Appointment, Herb, MedicalRecord, Patient } from '../types/database'
 
 interface AppointmentWithPatient extends Appointment {
   patients: { full_name: string; patient_code: string } | null
@@ -32,8 +34,9 @@ interface DashboardPageProps {
 
 const STATUS_BADGE: Record<string, string> = {
   'Chờ khám': 'bg-amber-50 text-amber-800 ring-amber-200',
-  'Đang khám': 'bg-sky-50 text-sky-800 ring-sky-200',
+  'Đang điều trị': 'bg-sky-50 text-sky-800 ring-sky-200',
   'Hoàn thành': 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+  'Hoàn tất': 'bg-emerald-50 text-emerald-800 ring-emerald-200',
   'Đã hủy': 'bg-stone-100 text-stone-600 ring-stone-200',
 }
 
@@ -45,6 +48,9 @@ export function DashboardPage({
   const { user, profile, isManager } = useAuth()
   const [loading, setLoading] = useState(true)
   const [seeding, setSeeding] = useState(false)
+  const [receiveModalOpen, setReceiveModalOpen] = useState(false)
+  const [receivingPatient, setReceivingPatient] = useState(false)
+  const [patients, setPatients] = useState<Patient[]>([])
   const [counts, setCounts] = useState({
     patients: 0,
     todayAppointments: 0,
@@ -65,14 +71,14 @@ export function DashboardPage({
       const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString()
 
       const [
-        { count: patientCount },
+        { data: patientsData },
         { count: todayApptCount },
         { data: monthRecData },
         { data: allHerbs },
         { data: apptsData },
         { data: recentRecData },
       ] = await Promise.all([
-        supabase.from('patients').select('*', { count: 'exact', head: true }),
+        supabase.from('patients').select('*').order('full_name', { ascending: true }),
         supabase
           .from('appointments')
           .select('*', { count: 'exact', head: true })
@@ -87,7 +93,7 @@ export function DashboardPage({
         supabase
           .from('appointments')
           .select('*, patients(full_name, patient_code)')
-          .in('status', ['Chờ khám', 'Đang khám'])
+          .in('status', ['Chờ khám', 'Đang điều trị'])
           .order('appointment_at', { ascending: true })
           .limit(6),
         supabase
@@ -97,13 +103,18 @@ export function DashboardPage({
           .limit(5),
       ])
 
+      const sortedPatients = [...(patientsData ?? [])].sort((a, b) =>
+        compareVi(b.patient_code, a.patient_code)
+      )
+      setPatients(sortedPatients)
+
       const lowStockList = (allHerbs ?? []).filter((h) => h.stock_quantity <= h.min_stock)
       const monthRevenue = (monthRecData ?? [])
         .filter((r) => r.payment_status === 'Đã thanh toán')
         .reduce((sum, r) => sum + Number(r.total_amount || 0), 0)
 
       setCounts({
-        patients: patientCount ?? 0,
+        patients: sortedPatients.length,
         todayAppointments: todayApptCount ?? 0,
         monthRecords: monthRecData?.length ?? 0,
         lowStockHerbs: lowStockList.length,
@@ -150,6 +161,46 @@ export function DashboardPage({
     void loadDashboard()
   }
 
+  const handleReceivePatient = async (
+    patientId: number,
+    roomName: string,
+    examStatus: 'Chờ khám' | 'Đang điều trị'
+  ) => {
+    if (!user) return
+    setReceivingPatient(true)
+    try {
+      const { error } = await supabase.from('medical_records').insert({
+        user_id: user.id,
+        patient_id: patientId,
+        appointment_id: null,
+        visit_date: new Date().toISOString(),
+        room: roomName,
+        exam_status: examStatus,
+        doctor_name: profile?.full_name || null,
+        consultation_fee: 0,
+        total_amount: 0,
+        dosage_days: 0,
+        payment_method: 'Tiền mặt',
+        payment_status: 'Chưa thanh toán',
+      })
+      if (error) throw error
+
+      const pat = patients.find((p) => p.id === patientId)
+      setReceiveModalOpen(false)
+      onNotify(
+        `Đã nhận bệnh nhân ${pat?.full_name || ''} vào ${roomName} (${examStatus}).`
+      )
+      await loadDashboard()
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Không thể tiếp nhận bệnh nhân.',
+        'error'
+      )
+    } finally {
+      setReceivingPatient(false)
+    }
+  }
+
   const isEmptyClinic = !loading && counts.patients === 0 && counts.monthRecords === 0 && lowHerbs.length === 0
 
   return (
@@ -171,11 +222,11 @@ export function DashboardPage({
         <div className="flex flex-wrap gap-2.5">
           <button
             type="button"
-            onClick={() => onNavigate('records')}
+            onClick={() => setReceiveModalOpen(true)}
             className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-emerald-900 shadow-xs transition hover:bg-emerald-50"
           >
-            <ClipboardList className="h-4 w-4" />
-            Lập phiếu chỉ định mới
+            <UserPlus className="h-4 w-4" />
+            Nhận Bệnh
           </button>
           <button
             type="button"
@@ -302,7 +353,7 @@ export function DashboardPage({
         <section className="rounded-2xl bg-white p-5 shadow-xs ring-1 ring-stone-200/80 lg:col-span-2">
           <div className="mb-4 flex items-center justify-between gap-2">
             <div>
-              <h3 className="text-base font-bold text-stone-900">Lịch hẹn đang chờ & đang khám</h3>
+              <h3 className="text-base font-bold text-stone-900">Lịch hẹn đang chờ & đang điều trị</h3>
               <p className="text-xs text-stone-500">Cập nhật nhanh trạng thái tiếp đón bệnh nhân</p>
             </div>
             <button
@@ -356,7 +407,7 @@ export function DashboardPage({
                     {appt.status === 'Chờ khám' && (
                       <button
                         type="button"
-                        onClick={() => updateApptStatus(appt.id, 'Đang khám')}
+                        onClick={() => updateApptStatus(appt.id, 'Đang điều trị')}
                         className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100"
                       >
                         Bắt đầu khám
@@ -471,7 +522,18 @@ export function DashboardPage({
                 {recentRecords.map((rec) => (
                   <tr key={rec.id} className="hover:bg-stone-50/70">
                     <td className="py-3 pr-4 font-medium text-stone-900">
-                      {rec.patients?.full_name || 'Bệnh nhân'}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>{rec.patients?.full_name || 'Bệnh nhân'}</span>
+                        {rec.exam_status && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${
+                              STATUS_BADGE[rec.exam_status] || STATUS_BADGE['Chờ khám']
+                            }`}
+                          >
+                            {rec.exam_status}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="max-w-xs truncate py-3 pr-4 text-stone-600">
                       {rec.tcm_diagnosis || '—'}
@@ -501,6 +563,23 @@ export function DashboardPage({
           </div>
         )}
       </section>
+
+      <ReceivePatientModal
+        open={receiveModalOpen}
+        patients={patients}
+        defaultRoom="Phòng khám YHCT 01"
+        defaultStatus="Chờ khám"
+        title="Nhận bệnh nhân"
+        confirmLabel="Nhận bệnh"
+        saving={receivingPatient}
+        onClose={() => setReceiveModalOpen(false)}
+        onConfirm={handleReceivePatient}
+        onPatientCreated={(created) => {
+          setPatients((prev) => [created, ...prev])
+          setCounts((prev) => ({ ...prev, patients: prev.patients + 1 }))
+          onNotify(`Đã tạo bệnh nhân mới ${created.full_name} (Mã BN: ${created.patient_code}).`)
+        }}
+      />
     </div>
   )
 }

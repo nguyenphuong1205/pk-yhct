@@ -24,7 +24,7 @@ interface AppointmentsPageProps {
 
 const STATUS_STYLE: Record<string, string> = {
   'Chờ khám': 'bg-amber-50 text-amber-800 ring-amber-200',
-  'Đang khám': 'bg-sky-50 text-sky-800 ring-sky-200',
+  'Đang điều trị': 'bg-sky-50 text-sky-800 ring-sky-200',
   'Hoàn thành': 'bg-emerald-50 text-emerald-800 ring-emerald-200',
   'Đã hủy': 'bg-stone-100 text-stone-500 ring-stone-200',
 }
@@ -264,13 +264,13 @@ export function AppointmentsPage({ onStartExam, onNotify }: AppointmentsPageProp
                 {appt.status === 'Chờ khám' && (
                   <button
                     type="button"
-                    onClick={() => quickUpdateStatus(appt.id, 'Đang khám')}
+                    onClick={() => quickUpdateStatus(appt.id, 'Đang điều trị')}
                     className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100"
                   >
                     Gọi khám
                   </button>
                 )}
-                {appt.status === 'Đang khám' && (
+                {appt.status === 'Đang điều trị' && (
                   <button
                     type="button"
                     onClick={() => quickUpdateStatus(appt.id, 'Hoàn thành')}

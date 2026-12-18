@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Plus, Search, Trash2 } from 'lucide-react'
+import type { FormEvent } from 'react'
+import { ArrowLeft, Plus, Search, Trash2, UserPlus } from 'lucide-react'
 import { Modal } from './Modal'
 import { TreatmentSearchSelect } from './TreatmentSearchSelect'
 import { MedicineSearchSelect } from './MedicineSearchSelect'
 import { PatientSearchSelect } from './PatientSearchSelect'
+import { VietnamAddressInput } from './VietnamAddressInput'
+import { supabase } from '../lib/supabase'
+import { useAuth } from '../contexts/AuthContext'
 import { formatCurrency } from '../lib/format'
 import {
   loadIcd10Catalog,
@@ -678,8 +682,9 @@ export function ProcedureOrderModal({
       title="Chỉ định Thủ thuật YHCT (F6)"
       maxWidthClass="max-w-3xl"
     >
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
+      <div className="flex min-h-[68vh] flex-col justify-between gap-4">
+        <div className="flex-1 space-y-3">
+          <div className="flex items-center justify-between">
           <p className="text-xs text-stone-500">
             Đơn giá thủ thuật lấy cố định từ Danh mục Thủ thuật YHCT.
           </p>
@@ -764,6 +769,8 @@ export function ProcedureOrderModal({
               </div>
             </div>
           ))}
+        </div>
+
         </div>
 
         <div className="flex items-center justify-between border-t border-stone-200 pt-3">
@@ -883,7 +890,8 @@ export function PrescriptionOrderModal({
 
   return (
     <Modal open={open} onClose={onClose} title="Kê đơn thuốc & Vật tư (F5)" maxWidthClass="max-w-4xl">
-      <div className="space-y-4">
+      <div className="flex min-h-[68vh] flex-col justify-between gap-4">
+        <div className="flex-1 space-y-4">
         {/* Tabs */}
         <div className="flex flex-wrap gap-2 border-b border-stone-200 pb-2.5">
           {(
@@ -1282,6 +1290,8 @@ export function PrescriptionOrderModal({
           </div>
         )}
 
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200 pt-3">
           <div className="text-xs text-stone-600">
             Thuốc thang: <strong className="text-stone-900">{formatCurrency(decoctionTotal)}</strong> •
@@ -1324,89 +1334,354 @@ export function PrescriptionOrderModal({
 /* ============================================================================
  * 4. Quick Receive Patient Into Queue Modal (+ button in DS KHÁM)
  * ============================================================================ */
+function generateNextPatientCode(existingPatients: Patient[]): string {
+  const yearPrefix = String(new Date().getFullYear()).slice(-2)
+  const yearRegex = new RegExp(`^${yearPrefix}(\\d{8})$`)
+  const nums = existingPatients
+    .map((p) => {
+      const match = p.patient_code.trim().match(yearRegex)
+      return match ? Number(match[1]) : 0
+    })
+    .filter((n) => !Number.isNaN(n))
+  const maxNum = nums.length > 0 ? Math.max(...nums) : 0
+  return `${yearPrefix}${String(maxNum + 1).padStart(8, '0')}`
+}
+
 export function ReceivePatientModal({
   open,
   patients,
   defaultRoom,
+  defaultStatus = 'Chờ khám',
+  title = 'Tiếp nhận bệnh nhân vào Phòng khám',
+  confirmLabel = 'Tiếp nhận vào khám',
   saving,
   onClose,
   onConfirm,
+  onPatientCreated,
 }: {
   open: boolean
   patients: Patient[]
   defaultRoom: string
+  defaultStatus?: 'Chờ khám' | 'Đang điều trị'
+  title?: string
+  confirmLabel?: string
   saving: boolean
   onClose: () => void
-  onConfirm: (patientId: number, room: string, examStatus: 'Chờ khám' | 'Đang khám') => Promise<void>
+  onConfirm: (patientId: number, room: string, examStatus: 'Chờ khám' | 'Đang điều trị') => Promise<void>
+  onPatientCreated?: (patient: Patient) => void
 }) {
+  const { user } = useAuth()
   const [patientId, setPatientId] = useState('')
   const [room, setRoom] = useState(defaultRoom)
-  const [examStatus, setExamStatus] = useState<'Chờ khám' | 'Đang khám'>('Đang khám')
+  const [examStatus, setExamStatus] = useState<'Chờ khám' | 'Đang điều trị'>(defaultStatus)
+  const [localCreatedPatients, setLocalCreatedPatients] = useState<Patient[]>([])
+
+  // Quick create patient sub-view
+  const [creatingMode, setCreatingMode] = useState(false)
+  const [savingPatient, setSavingPatient] = useState(false)
+  const [createError, setCreateError] = useState<string | null>(null)
+  const [newPatientForm, setNewPatientForm] = useState({
+    full_name: '',
+    gender: 'Nữ',
+    date_of_birth: '',
+    phone: '',
+    cccd: '',
+    address: '',
+  })
+
+  const mergedPatients = useMemo(() => {
+    const existingIds = new Set(patients.map((p) => p.id))
+    const extras = localCreatedPatients.filter((p) => !existingIds.has(p.id))
+    return [...extras, ...patients]
+  }, [patients, localCreatedPatients])
+
+  const nextPatientCode = useMemo(
+    () => generateNextPatientCode(mergedPatients),
+    [mergedPatients]
+  )
 
   useEffect(() => {
     if (open) {
       setPatientId('')
       setRoom(defaultRoom)
-      setExamStatus('Đang khám')
+      setExamStatus(defaultStatus)
+      setCreatingMode(false)
+      setCreateError(null)
     }
-  }, [open, defaultRoom])
+  }, [open, defaultRoom, defaultStatus])
+
+  const openCreatePatientForm = (initialQuery = '') => {
+    const trimmed = initialQuery.trim()
+    const digitsOnly = trimmed.replace(/[\s.-]+/g, '')
+    const isPhoneQuery = /^\d{6,12}$/.test(digitsOnly)
+    setNewPatientForm({
+      full_name: !isPhoneQuery && trimmed ? trimmed.toLocaleUpperCase('vi-VN') : '',
+      gender: 'Nữ',
+      date_of_birth: '',
+      phone: isPhoneQuery ? digitsOnly : '',
+      cccd: '',
+      address: '',
+    })
+    setCreateError(null)
+    setCreatingMode(true)
+  }
+
+  const handleCreatePatient = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!user) return
+    const cleanName = newPatientForm.full_name.trim().toLocaleUpperCase('vi-VN')
+    if (!cleanName) {
+      setCreateError('Vui lòng nhập họ và tên bệnh nhân.')
+      return
+    }
+
+    setSavingPatient(true)
+    setCreateError(null)
+    try {
+      const { data: created, error } = await supabase
+        .from('patients')
+        .insert({
+          user_id: user.id,
+          patient_code: nextPatientCode,
+          full_name: cleanName,
+          gender: newPatientForm.gender,
+          date_of_birth: newPatientForm.date_of_birth || null,
+          phone: newPatientForm.phone.trim() || null,
+          cccd: newPatientForm.cccd.trim() || null,
+          address: newPatientForm.address.trim() || null,
+          constitution: 'Chưa phân loại',
+        })
+        .select('*')
+        .single()
+
+      if (error) throw error
+      if (created) {
+        setLocalCreatedPatients((prev) => [created, ...prev])
+        onPatientCreated?.(created)
+        setPatientId(String(created.id))
+        setCreatingMode(false)
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err && typeof err.message === 'string'
+            ? err.message
+            : 'Không thể tạo bệnh nhân mới.'
+      setCreateError(
+        msg.includes('unique') ? 'Mã bệnh nhân đã tồn tại, vui lòng thử lại.' : msg
+      )
+    } finally {
+      setSavingPatient(false)
+    }
+  }
 
   return (
-    <Modal open={open} onClose={onClose} title="Tiếp nhận bệnh nhân vào Phòng khám">
-      <div className="space-y-4">
-        <div>
-          <label className="mb-1 block text-xs font-medium text-stone-700">
-            Chọn bệnh nhân <span className="text-rose-500">*</span>
-          </label>
-          <PatientSearchSelect patients={patients} value={patientId} onChange={setPatientId} />
-        </div>
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={creatingMode ? 'Tạo Bệnh Nhân mới' : title}
+      subtitle={
+        creatingMode
+          ? 'Tạo nhanh hồ sơ bệnh nhân mới để tiếp nhận khám ngay'
+          : undefined
+      }
+    >
+      {creatingMode ? (
+        <form onSubmit={handleCreatePatient} className="space-y-4">
+          {createError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+              {createError}
+            </div>
+          )}
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-stone-700">Phòng khám</label>
-            <select
-              value={room}
-              onChange={(e) => setRoom(e.target.value)}
-              className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600"
-            >
-              {CLINIC_ROOMS.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-stone-700">Mã bệnh nhân</label>
+              <input
+                type="text"
+                readOnly
+                disabled
+                value={nextPatientCode}
+                className="w-full cursor-not-allowed rounded-xl border border-stone-200 bg-stone-100 px-3 py-2 font-mono text-xs font-semibold text-stone-600 outline-none"
+              />
+              <p className="mt-1 text-[11px] text-stone-400">Hệ thống tự cấp tự động</p>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-stone-700">
+                Họ và tên <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={newPatientForm.full_name}
+                onChange={(e) =>
+                  setNewPatientForm((prev) => ({ ...prev, full_name: e.target.value }))
+                }
+                onBlur={(e) =>
+                  setNewPatientForm((prev) => ({
+                    ...prev,
+                    full_name: e.target.value.trim().toLocaleUpperCase('vi-VN'),
+                  }))
+                }
+                placeholder="NGUYỄN VĂN A"
+                className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm uppercase outline-none focus:border-emerald-600"
+              />
+            </div>
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-stone-700">Trạng thái</label>
-            <select
-              value={examStatus}
-              onChange={(e) => setExamStatus(e.target.value as 'Chờ khám' | 'Đang khám')}
-              className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600"
-            >
-              <option value="Đang khám">Đang khám</option>
-              <option value="Chờ khám">Chờ khám</option>
-            </select>
-          </div>
-        </div>
 
-        <div className="flex justify-end gap-2 border-t border-stone-200 pt-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl border border-stone-200 px-4 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
-          >
-            Hủy
-          </button>
-          <button
-            type="button"
-            disabled={!patientId || saving}
-            onClick={() => void onConfirm(Number(patientId), room, examStatus)}
-            className="rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
-          >
-            {saving ? 'Đang tạo...' : 'Tiếp nhận vào khám'}
-          </button>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-stone-700">Giới tính</label>
+              <select
+                value={newPatientForm.gender}
+                onChange={(e) =>
+                  setNewPatientForm((prev) => ({ ...prev, gender: e.target.value }))
+                }
+                className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-600"
+              >
+                <option value="Nam">Nam</option>
+                <option value="Nữ">Nữ</option>
+                <option value="Khác">Khác</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-stone-700">Ngày sinh</label>
+              <input
+                type="date"
+                value={newPatientForm.date_of_birth}
+                onChange={(e) =>
+                  setNewPatientForm((prev) => ({ ...prev, date_of_birth: e.target.value }))
+                }
+                className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm outline-none focus:border-emerald-600"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-stone-700">Số điện thoại</label>
+              <input
+                type="tel"
+                value={newPatientForm.phone}
+                onChange={(e) =>
+                  setNewPatientForm((prev) => ({ ...prev, phone: e.target.value }))
+                }
+                placeholder="09xx xxx xxx"
+                className="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm outline-none focus:border-emerald-600"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-stone-700">Số CCCD</label>
+            <input
+              type="text"
+              value={newPatientForm.cccd}
+              onChange={(e) =>
+                setNewPatientForm((prev) => ({ ...prev, cccd: e.target.value }))
+              }
+              placeholder="12 chữ số CCCD"
+              className="w-full rounded-xl border border-stone-200 px-3 py-2 font-mono text-sm outline-none focus:border-emerald-600"
+            />
+          </div>
+
+          <VietnamAddressInput
+            value={newPatientForm.address}
+            onChange={(next) => setNewPatientForm((prev) => ({ ...prev, address: next }))}
+            label="Địa chỉ"
+          />
+
+          <div className="flex items-center justify-between gap-2 border-t border-stone-200 pt-3">
+            <button
+              type="button"
+              onClick={() => setCreatingMode(false)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 px-3.5 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Quay lại chọn BN
+            </button>
+            <button
+              type="submit"
+              disabled={savingPatient}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              {savingPatient ? 'Đang lưu...' : 'Lưu & Chọn bệnh nhân'}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="flex min-h-[340px] flex-col justify-between gap-4">
+          <div className="space-y-4">
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-stone-700">
+                  Chọn bệnh nhân <span className="text-rose-500">*</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => openCreatePatientForm('')}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200 transition hover:bg-emerald-100"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Tạo Bệnh Nhân mới
+                </button>
+              </div>
+              <PatientSearchSelect
+                patients={mergedPatients}
+                value={patientId}
+                onChange={setPatientId}
+                onCreateNew={openCreatePatientForm}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-stone-700">Phòng khám</label>
+                <select
+                  value={room}
+                  onChange={(e) => setRoom(e.target.value)}
+                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600"
+                >
+                  {CLINIC_ROOMS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-stone-700">Trạng thái</label>
+                <select
+                  value={examStatus}
+                  onChange={(e) => setExamStatus(e.target.value as 'Chờ khám' | 'Đang điều trị')}
+                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600"
+                >
+                  <option value="Chờ khám">Chờ khám</option>
+                  <option value="Đang điều trị">Đang điều trị</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 border-t border-stone-200 pt-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-stone-200 px-4 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+            >
+              Hủy
+            </button>
+            <button
+              type="button"
+              disabled={!patientId || saving}
+              onClick={() => void onConfirm(Number(patientId), room, examStatus)}
+              className="rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+            >
+              {saving ? 'Đang xử lý...' : confirmLabel}
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </Modal>
   )
 }

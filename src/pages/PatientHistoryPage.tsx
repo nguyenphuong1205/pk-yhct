@@ -66,7 +66,7 @@ function normalizeDigits(str: string): string {
 
 const APPT_STATUS_BADGE: Record<string, string> = {
   'Chờ khám': 'bg-amber-50 text-amber-800 ring-amber-200',
-  'Đang khám': 'bg-sky-50 text-sky-800 ring-sky-200',
+  'Đang điều trị': 'bg-sky-50 text-sky-800 ring-sky-200',
   'Hoàn thành': 'bg-emerald-50 text-emerald-800 ring-emerald-200',
   'Đã hủy': 'bg-stone-100 text-stone-500 ring-stone-200',
 }

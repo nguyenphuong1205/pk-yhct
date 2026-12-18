@@ -154,7 +154,7 @@ export const VISIT_TYPES = [
 
 export const APPOINTMENT_STATUSES = [
   'Chờ khám',
-  'Đang khám',
+  'Đang điều trị',
   'Hoàn thành',
   'Đã hủy',
 ] as const
