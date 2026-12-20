@@ -2,11 +2,11 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
-  CalendarDays,
   ClipboardList,
   Database,
   Leaf,
   Sparkles,
+  Stethoscope,
   UserPlus,
   Users,
 } from 'lucide-react'
@@ -14,21 +14,38 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { compareVi, formatCurrency, formatDateTime } from '../lib/format'
 import { seedSampleClinicData } from '../lib/seedData'
-import { ReceivePatientModal } from '../components/ClinicWorkbenchModals'
+import {
+  ReceivePatientModal,
+  createNewDossierForPatient,
+} from '../components/ClinicWorkbenchModals'
 import type { NavKey } from '../components/Layout'
-import type { Appointment, Herb, MedicalRecord, Patient } from '../types/database'
+import type { Herb, MedicalRecord, Patient } from '../types/database'
 
-interface AppointmentWithPatient extends Appointment {
-  patients: { full_name: string; patient_code: string } | null
-}
+type LowStockHerbItem = Pick<
+  Herb,
+  'id' | 'name' | 'inventory_type' | 'stock_quantity' | 'min_stock' | 'unit'
+>
 
 interface RecordWithPatient extends MedicalRecord {
   patients: { full_name: string; patient_code: string } | null
 }
 
+interface OverdueDossierItem {
+  patientId: number
+  patientName: string
+  patientCode: string
+  firstVisitDate: string
+  daysSinceAdmission: number
+  examStatus: string
+  room: string
+  diagnosis: string | null
+  episodeCount: number
+  unpaidCount: number
+}
+
 interface DashboardPageProps {
   onNavigate: (nav: NavKey) => void
-  onStartExamFromAppointment: (patientId: number, appointmentId: number) => void
+  onOpenPatientInClinic: (patientId: number) => void
   onNotify: (message: string, type?: 'success' | 'error') => void
 }
 
@@ -42,7 +59,7 @@ const STATUS_BADGE: Record<string, string> = {
 
 export function DashboardPage({
   onNavigate,
-  onStartExamFromAppointment,
+  onOpenPatientInClinic,
   onNotify,
 }: DashboardPageProps) {
   const { user, profile, isManager } = useAuth()
@@ -51,16 +68,35 @@ export function DashboardPage({
   const [receiveModalOpen, setReceiveModalOpen] = useState(false)
   const [receivingPatient, setReceivingPatient] = useState(false)
   const [patients, setPatients] = useState<Patient[]>([])
+  const [patientsLoaded, setPatientsLoaded] = useState(false)
   const [counts, setCounts] = useState({
     patients: 0,
-    todayAppointments: 0,
+    todayVisits: 0,
     monthRecords: 0,
     lowStockHerbs: 0,
     monthRevenue: 0,
   })
-  const [upcomingAppointments, setUpcomingAppointments] = useState<AppointmentWithPatient[]>([])
-  const [lowHerbs, setLowHerbs] = useState<Herb[]>([])
+  const [overdueDossiers, setOverdueDossiers] = useState<OverdueDossierItem[]>([])
+  const [lowHerbs, setLowHerbs] = useState<LowStockHerbItem[]>([])
   const [recentRecords, setRecentRecords] = useState<RecordWithPatient[]>([])
+
+  const ensurePatientsLoaded = useCallback(async () => {
+    if (patientsLoaded) return
+    const { data } = await supabase
+      .from('patients')
+      .select('*')
+      .order('full_name', { ascending: true })
+    const sortedPatients = [...(data ?? [])].sort((a, b) =>
+      compareVi(b.patient_code, a.patient_code)
+    )
+    setPatients(sortedPatients)
+    setPatientsLoaded(true)
+  }, [patientsLoaded])
+
+  const openReceiveModal = () => {
+    setReceiveModalOpen(true)
+    void ensurePatientsLoaded()
+  }
 
   const loadDashboard = useCallback(async () => {
     setLoading(true)
@@ -69,60 +105,110 @@ export function DashboardPage({
       const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString()
       const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).toISOString()
       const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString()
+      const oneMonthAgo = new Date(
+        now.getFullYear(),
+        now.getMonth() - 1,
+        now.getDate(),
+        23,
+        59,
+        59,
+        999
+      )
 
       const [
-        { data: patientsData },
-        { count: todayApptCount },
+        { count: patientCount },
+        { count: todayVisitsCount },
         { data: monthRecData },
         { data: allHerbs },
-        { data: apptsData },
+        { data: unfinishedRecData },
         { data: recentRecData },
       ] = await Promise.all([
-        supabase.from('patients').select('*').order('full_name', { ascending: true }),
+        supabase.from('patients').select('*', { count: 'exact', head: true }),
         supabase
-          .from('appointments')
+          .from('medical_records')
           .select('*', { count: 'exact', head: true })
-          .gte('appointment_at', startOfDay)
-          .lte('appointment_at', endOfDay)
-          .neq('status', 'Đã hủy'),
+          .gte('visit_date', startOfDay)
+          .lte('visit_date', endOfDay),
         supabase
           .from('medical_records')
           .select('total_amount, payment_status')
           .gte('visit_date', startOfMonth),
-        supabase.from('herbs').select('*').order('stock_quantity', { ascending: true }),
         supabase
-          .from('appointments')
-          .select('*, patients(full_name, patient_code)')
-          .in('status', ['Chờ khám', 'Đang điều trị'])
-          .order('appointment_at', { ascending: true })
-          .limit(6),
+          .from('herbs')
+          .select('id, name, inventory_type, stock_quantity, min_stock, unit')
+          .order('stock_quantity', { ascending: true }),
         supabase
           .from('medical_records')
-          .select('*, patients(full_name, patient_code)')
+          .select(
+            'id, patient_id, visit_date, exam_status, payment_status, room, tcm_diagnosis, patients(full_name, patient_code)'
+          )
+          .neq('exam_status', 'Hoàn tất')
+          .order('visit_date', { ascending: true }),
+        supabase
+          .from('medical_records')
+          .select(
+            'id, patient_id, visit_date, exam_status, payment_status, tcm_diagnosis, formula_name, dosage_days, total_amount, patients(full_name, patient_code)'
+          )
           .order('visit_date', { ascending: false })
           .limit(5),
       ])
 
-      const sortedPatients = [...(patientsData ?? [])].sort((a, b) =>
-        compareVi(b.patient_code, a.patient_code)
-      )
-      setPatients(sortedPatients)
+      // Group unfinished medical records by patient to find Phiếu điều trị >= 1 month old
+      const groupedUnfinished = new Map<number, RecordWithPatient[]>()
+      for (const rec of (unfinishedRecData as unknown as RecordWithPatient[]) ?? []) {
+        const list = groupedUnfinished.get(rec.patient_id) ?? []
+        list.push(rec)
+        groupedUnfinished.set(rec.patient_id, list)
+      }
 
-      const lowStockList = (allHerbs ?? []).filter((h) => h.stock_quantity <= h.min_stock)
+      const overdueList: OverdueDossierItem[] = []
+      for (const [patientId, recs] of groupedUnfinished.entries()) {
+        if (recs.length === 0) continue
+        const firstRec = recs[0]
+        const latestRec = recs[recs.length - 1]
+        const firstDate = new Date(firstRec.visit_date)
+        if (Number.isNaN(firstDate.getTime()) || firstDate > oneMonthAgo) continue
+
+        const daysSinceAdmission = Math.max(
+          30,
+          Math.floor((now.getTime() - firstDate.getTime()) / (1000 * 60 * 60 * 24))
+        )
+        const unpaidCount = recs.filter((r) => r.payment_status !== 'Đã thanh toán').length
+
+        overdueList.push({
+          patientId,
+          patientName: latestRec.patients?.full_name || 'Bệnh nhân',
+          patientCode: latestRec.patients?.patient_code || '',
+          firstVisitDate: firstRec.visit_date,
+          daysSinceAdmission,
+          examStatus: latestRec.exam_status || 'Đang điều trị',
+          room: latestRec.room || 'Phòng khám YHCT 01',
+          diagnosis: latestRec.tcm_diagnosis,
+          episodeCount: recs.length,
+          unpaidCount,
+        })
+      }
+      overdueList.sort(
+        (a, b) => new Date(a.firstVisitDate).getTime() - new Date(b.firstVisitDate).getTime()
+      )
+
+      const lowStockList = ((allHerbs as LowStockHerbItem[]) ?? []).filter(
+        (h) => h.stock_quantity <= h.min_stock
+      )
       const monthRevenue = (monthRecData ?? [])
         .filter((r) => r.payment_status === 'Đã thanh toán')
         .reduce((sum, r) => sum + Number(r.total_amount || 0), 0)
 
       setCounts({
-        patients: sortedPatients.length,
-        todayAppointments: todayApptCount ?? 0,
+        patients: patientCount ?? 0,
+        todayVisits: todayVisitsCount ?? 0,
         monthRecords: monthRecData?.length ?? 0,
         lowStockHerbs: lowStockList.length,
         monthRevenue,
       })
       setLowHerbs(lowStockList.slice(0, 6))
-      setUpcomingAppointments((apptsData as AppointmentWithPatient[]) ?? [])
-      setRecentRecords((recentRecData as RecordWithPatient[]) ?? [])
+      setOverdueDossiers(overdueList)
+      setRecentRecords((recentRecData as unknown as RecordWithPatient[]) ?? [])
     } catch {
       onNotify('Không thể tải dữ liệu tổng quan.', 'error')
     } finally {
@@ -151,16 +237,6 @@ export function DashboardPage({
     }
   }
 
-  const updateApptStatus = async (id: number, status: string) => {
-    const { error } = await supabase.from('appointments').update({ status }).eq('id', id)
-    if (error) {
-      onNotify('Không thể cập nhật trạng thái lịch hẹn.', 'error')
-      return
-    }
-    onNotify(`Đã chuyển lịch hẹn sang "${status}".`)
-    void loadDashboard()
-  }
-
   const handleReceivePatient = async (
     patientId: number,
     roomName: string,
@@ -169,21 +245,21 @@ export function DashboardPage({
     if (!user) return
     setReceivingPatient(true)
     try {
-      const { error } = await supabase.from('medical_records').insert({
-        user_id: user.id,
-        patient_id: patientId,
-        appointment_id: null,
-        visit_date: new Date().toISOString(),
-        room: roomName,
-        exam_status: examStatus,
-        doctor_name: profile?.full_name || null,
-        consultation_fee: 0,
-        total_amount: 0,
-        dosage_days: 0,
-        payment_method: 'Tiền mặt',
-        payment_status: 'Chưa thanh toán',
+      const result = await createNewDossierForPatient({
+        userId: user.id,
+        patientId,
+        roomName,
+        examStatus,
+        doctorName: profile?.full_name || null,
       })
-      if (error) throw error
+      if (result.openDossier) {
+        const pat = patients.find((p) => p.id === patientId)
+        onNotify(
+          `Bệnh nhân ${pat?.full_name || ''} hiện đang có hồ sơ mở (${result.openDossier.latestStatus} • ${result.openDossier.count} ngày khám). Vui lòng mở hồ sơ đang khám hoặc kết thúc trước khi nhận bệnh mới.`,
+          'error'
+        )
+        return
+      }
 
       const pat = patients.find((p) => p.id === patientId)
       setReceiveModalOpen(false)
@@ -222,7 +298,7 @@ export function DashboardPage({
         <div className="flex flex-wrap gap-2.5">
           <button
             type="button"
-            onClick={() => setReceiveModalOpen(true)}
+            onClick={openReceiveModal}
             className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-emerald-900 shadow-xs transition hover:bg-emerald-50"
           >
             <UserPlus className="h-4 w-4" />
@@ -230,11 +306,11 @@ export function DashboardPage({
           </button>
           <button
             type="button"
-            onClick={() => onNavigate('appointments')}
+            onClick={() => onNavigate('records')}
             className="inline-flex items-center gap-2 rounded-xl bg-emerald-950/30 px-4 py-2.5 text-sm font-semibold text-white ring-1 ring-white/25 transition hover:bg-emerald-950/45"
           >
-            <CalendarDays className="h-4 w-4" />
-            Đặt lịch hẹn
+            <Stethoscope className="h-4 w-4" />
+            Phòng khám
           </button>
         </div>
       </div>
@@ -291,20 +367,20 @@ export function DashboardPage({
 
         <button
           type="button"
-          onClick={() => onNavigate('appointments')}
+          onClick={() => onNavigate('records')}
           className="group rounded-2xl bg-white p-5 text-left shadow-xs ring-1 ring-stone-200/80 transition hover:ring-sky-300"
         >
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-stone-500">Lịch hẹn hôm nay</span>
+            <span className="text-sm font-medium text-stone-500">Tiếp nhận hôm nay</span>
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
-              <CalendarDays className="h-5 w-5" />
+              <Stethoscope className="h-5 w-5" />
             </span>
           </div>
           <p className="mt-3 text-3xl font-bold text-stone-900">
-            {loading ? '—' : counts.todayAppointments}
+            {loading ? '—' : counts.todayVisits}
           </p>
           <p className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-sky-700 group-hover:underline">
-            Quản lý lịch khám <ArrowRight className="h-3.5 w-3.5" />
+            Mở Phòng khám <ArrowRight className="h-3.5 w-3.5" />
           </p>
         </button>
 
@@ -349,16 +425,25 @@ export function DashboardPage({
 
       {/* Main Grid */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Upcoming Appointments */}
+        {/* Overdue Unfinished Dossiers (>= 1 month since admission) */}
         <section className="rounded-2xl bg-white p-5 shadow-xs ring-1 ring-stone-200/80 lg:col-span-2">
           <div className="mb-4 flex items-center justify-between gap-2">
             <div>
-              <h3 className="text-base font-bold text-stone-900">Lịch hẹn đang chờ & đang điều trị</h3>
-              <p className="text-xs text-stone-500">Cập nhật nhanh trạng thái tiếp đón bệnh nhân</p>
+              <div className="flex items-center gap-2">
+                <h3 className="text-base font-bold text-stone-900">Danh sách hồ sơ cần đóng</h3>
+                {overdueDossiers.length > 0 && (
+                  <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-bold text-rose-700 ring-1 ring-rose-200">
+                    {overdueDossiers.length} hồ sơ
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-stone-500">
+                Các phiếu điều trị chưa hoàn tất có ngày nhận bệnh cách hôm nay từ 1 tháng trở lên
+              </p>
             </div>
             <button
               type="button"
-              onClick={() => onNavigate('appointments')}
+              onClick={() => onNavigate('records')}
               className="text-xs font-semibold text-emerald-700 hover:underline"
             >
               Xem tất cả
@@ -371,54 +456,64 @@ export function DashboardPage({
                 <div key={i} className="h-16 animate-pulse rounded-xl bg-stone-100" />
               ))}
             </div>
-          ) : upcomingAppointments.length === 0 ? (
+          ) : overdueDossiers.length === 0 ? (
             <div className="rounded-xl border border-dashed border-stone-200 py-10 text-center text-sm text-stone-500">
-              Hiện chưa có lịch hẹn nào đang chờ khám.
+              Không có phiếu điều trị nào quá 1 tháng chưa hoàn tất.
             </div>
           ) : (
             <div className="space-y-3">
-              {upcomingAppointments.map((appt) => (
+              {overdueDossiers.map((item) => (
                 <div
-                  key={appt.id}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-stone-200/80 p-3.5 transition hover:border-emerald-200 hover:bg-emerald-50/20 sm:flex-row sm:items-center"
+                  key={item.patientId}
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-amber-200/80 bg-amber-50/25 p-3.5 transition hover:border-amber-300 hover:bg-amber-50/50 sm:flex-row sm:items-center"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-stone-900">
-                        {appt.patients?.full_name || 'Bệnh nhân'}
+                      <span className="font-semibold uppercase text-stone-900">
+                        {item.patientName}
                       </span>
-                      <span className="rounded-md bg-stone-100 px-2 py-0.5 text-xs font-medium text-stone-600">
-                        {appt.visit_type}
-                      </span>
+                      {item.patientCode && (
+                        <span className="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-xs font-medium text-stone-600">
+                          {item.patientCode}
+                        </span>
+                      )}
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ${
-                          STATUS_BADGE[appt.status] || STATUS_BADGE['Chờ khám']
+                          STATUS_BADGE[item.examStatus] || STATUS_BADGE['Đang điều trị']
                         }`}
                       >
-                        {appt.status}
+                        {item.examStatus}
+                      </span>
+                      <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-200">
+                        Quá {item.daysSinceAdmission} ngày
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-stone-500">
-                      {formatDateTime(appt.appointment_at)}
-                      {appt.reason ? ` • ${appt.reason}` : ''}
+                    <p className="mt-1 text-xs text-stone-600">
+                      Ngày nhận bệnh: <strong>{formatDateTime(item.firstVisitDate)}</strong> •{' '}
+                      {item.episodeCount} ngày khám •{' '}
+                      {item.unpaidCount > 0 ? (
+                        <span className="font-semibold text-amber-700">
+                          Còn {item.unpaidCount} ngày chưa thanh toán
+                        </span>
+                      ) : (
+                        <span className="font-semibold text-emerald-700">
+                          Đã thanh toán đầy đủ (sẵn sàng Kết HS)
+                        </span>
+                      )}
                     </p>
+                    {item.diagnosis && (
+                      <p className="mt-0.5 truncate text-xs text-stone-500">
+                        Chẩn đoán: {item.diagnosis}
+                      </p>
+                    )}
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    {appt.status === 'Chờ khám' && (
-                      <button
-                        type="button"
-                        onClick={() => updateApptStatus(appt.id, 'Đang điều trị')}
-                        className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100"
-                      >
-                        Bắt đầu khám
-                      </button>
-                    )}
                     <button
                       type="button"
-                      onClick={() => onStartExamFromAppointment(appt.patient_id, appt.id)}
-                      className="rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                      onClick={() => onOpenPatientInClinic(item.patientId)}
+                      className="rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-600"
                     >
-                      Lập phiếu chỉ định
+                      Mở hồ sơ
                     </button>
                   </div>
                 </div>
@@ -574,6 +669,7 @@ export function DashboardPage({
         saving={receivingPatient}
         onClose={() => setReceiveModalOpen(false)}
         onConfirm={handleReceivePatient}
+        onOpenExistingDossier={onOpenPatientInClinic}
         onPatientCreated={(created) => {
           setPatients((prev) => [created, ...prev])
           setCounts((prev) => ({ ...prev, patients: prev.patients + 1 }))

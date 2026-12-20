@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ArrowLeft, Plus, Search, Trash2, UserPlus } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowRight, Plus, Search, Trash2, UserPlus } from 'lucide-react'
 import { Modal } from './Modal'
 import { TreatmentSearchSelect } from './TreatmentSearchSelect'
 import { MedicineSearchSelect } from './MedicineSearchSelect'
@@ -8,7 +8,7 @@ import { PatientSearchSelect } from './PatientSearchSelect'
 import { VietnamAddressInput } from './VietnamAddressInput'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
-import { formatCurrency } from '../lib/format'
+import { formatCurrency, formatDateTime } from '../lib/format'
 import {
   loadIcd10Catalog,
   loadIcdYhctCatalog,
@@ -173,6 +173,8 @@ export function IcdDiagnosisPickerModal({
 
   const [icdQuery, setIcdQuery] = useState('')
   const [yhctQuery, setYhctQuery] = useState('')
+  const deferredIcdQuery = useDeferredValue(icdQuery)
+  const deferredYhctQuery = useDeferredValue(yhctQuery)
   const [selectedIcd, setSelectedIcd] = useState<{ code: string; name: string }>({
     code: '',
     name: '',
@@ -203,18 +205,32 @@ export function IcdDiagnosisPickerModal({
 
   const icdMatches = useMemo(
     () =>
-      searchCatalogDiseases(icd10Items, icdQuery, {
+      searchCatalogDiseases(icd10Items, deferredIcdQuery, {
         limit: 25,
         activeOnly: true,
         preferLeaf: true,
       }),
-    [icd10Items, icdQuery]
+    [icd10Items, deferredIcdQuery]
   )
 
   const yhctMatches = useMemo(() => {
-    const q = yhctQuery.trim() || selectedIcd.code.trim()
-    return searchCatalogDiseases(yhctItems, q, { limit: 25, activeOnly: true })
-  }, [yhctItems, yhctQuery, selectedIcd.code])
+    const manualQuery = deferredYhctQuery.trim()
+    if (manualQuery) {
+      return searchCatalogDiseases(yhctItems, manualQuery, { limit: 30, activeOnly: true })
+    }
+    const icd = selectedIcd.code.trim()
+    if (!icd) {
+      return searchCatalogDiseases(yhctItems, '', { limit: 30, activeOnly: true })
+    }
+    let matches = searchCatalogDiseases(yhctItems, icd, { limit: 30, activeOnly: true })
+    if (matches.length === 0 && icd.length > 5) {
+      matches = searchCatalogDiseases(yhctItems, icd.slice(0, 5), { limit: 30, activeOnly: true })
+    }
+    if (matches.length === 0 && icd.includes('.')) {
+      matches = searchCatalogDiseases(yhctItems, icd.split('.')[0], { limit: 30, activeOnly: true })
+    }
+    return matches
+  }, [yhctItems, deferredYhctQuery, selectedIcd.code])
 
   const existingSet = useMemo(
     () => new Set(existingCodes.map((c) => c.toUpperCase())),
@@ -680,9 +696,9 @@ export function ProcedureOrderModal({
       open={open}
       onClose={onClose}
       title="Chỉ định Thủ thuật YHCT (F6)"
-      maxWidthClass="max-w-3xl"
+      maxWidthClass="max-w-4xl"
     >
-      <div className="flex min-h-[68vh] flex-col justify-between gap-4">
+      <div className="flex min-h-[54vh] flex-col justify-between gap-4">
         <div className="flex-1 space-y-3">
           <div className="flex items-center justify-between">
           <p className="text-xs text-stone-500">
@@ -805,19 +821,17 @@ export function ProcedureOrderModal({
 }
 
 /* ============================================================================
- * 3. Prescription Order Modal (Kê đơn F5 — Thuốc thang + Thành phẩm + Vật tư)
+ * 3. Prescription Order Modal (Kê đơn F5 — Thuốc thang + Thành phẩm)
  * ============================================================================ */
 export function PrescriptionOrderModal({
   open,
   herbs,
   finishedMedicines,
-  medicalSupplies,
   initialFormulaName,
   initialDosageDays,
   initialUsageInstructions,
   initialHerbRows,
   initialPillRows,
-  initialSupplyRows,
   locked,
   saving,
   onClose,
@@ -826,13 +840,11 @@ export function PrescriptionOrderModal({
   open: boolean
   herbs: Herb[]
   finishedMedicines: Herb[]
-  medicalSupplies: Herb[]
   initialFormulaName: string
   initialDosageDays: string
   initialUsageInstructions: string
   initialHerbRows: HerbOrderRow[]
   initialPillRows: PillOrderRow[]
-  initialSupplyRows: SupplyOrderRow[]
   locked: boolean
   saving: boolean
   onClose: () => void
@@ -842,16 +854,14 @@ export function PrescriptionOrderModal({
     usageInstructions: string
     herbRows: HerbOrderRow[]
     pillRows: PillOrderRow[]
-    supplyRows: SupplyOrderRow[]
   }) => Promise<void>
 }) {
-  const [tab, setTab] = useState<'decoction' | 'pills' | 'supplies'>('decoction')
+  const [tab, setTab] = useState<'decoction' | 'pills'>('decoction')
   const [formulaName, setFormulaName] = useState('')
   const [dosageDays, setDosageDays] = useState('0')
   const [usageInstructions, setUsageInstructions] = useState('')
   const [herbRows, setHerbRows] = useState<HerbOrderRow[]>([])
   const [pillRows, setPillRows] = useState<PillOrderRow[]>([])
-  const [supplyRows, setSupplyRows] = useState<SupplyOrderRow[]>([])
 
   useEffect(() => {
     if (!open) return
@@ -860,7 +870,6 @@ export function PrescriptionOrderModal({
     setUsageInstructions(initialUsageInstructions)
     setHerbRows(initialHerbRows.map((r) => ({ ...r })))
     setPillRows(initialPillRows.map((r) => ({ ...r })))
-    setSupplyRows(initialSupplyRows.map((r) => ({ ...r })))
     if (initialHerbRows.length > 0) setTab('decoction')
     else if (initialPillRows.length > 0) setTab('pills')
     else setTab('decoction')
@@ -871,7 +880,6 @@ export function PrescriptionOrderModal({
     initialUsageInstructions,
     initialHerbRows,
     initialPillRows,
-    initialSupplyRows,
   ])
 
   const decoctionTotal =
@@ -889,7 +897,7 @@ export function PrescriptionOrderModal({
   )
 
   return (
-    <Modal open={open} onClose={onClose} title="Kê đơn thuốc & Vật tư (F5)" maxWidthClass="max-w-4xl">
+    <Modal open={open} onClose={onClose} title="Kê đơn thuốc (F5)" maxWidthClass="max-w-4xl">
       <div className="flex min-h-[68vh] flex-col justify-between gap-4">
         <div className="flex-1 space-y-4">
         {/* Tabs */}
@@ -898,7 +906,6 @@ export function PrescriptionOrderModal({
             [
               ['decoction', `Thuốc thang Đông y (${herbRows.length})`],
               ['pills', `Thuốc thành phẩm (${pillRows.length})`],
-              ['supplies', `Vật tư y tế nội bộ (${supplyRows.length})`],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -1188,108 +1195,6 @@ export function PrescriptionOrderModal({
           </div>
         )}
 
-        {tab === 'supplies' && (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-stone-700">
-                Vật tư tiêu hao nội bộ (không in lên phiếu thu BN)
-              </span>
-              {!locked && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSupplyRows((prev) => [
-                      ...prev,
-                      {
-                        herb_id: '',
-                        supply_name: '',
-                        quantity: '1',
-                        unit: 'Cái',
-                        unit_price: '0',
-                        notes: '',
-                      },
-                    ])
-                  }
-                  className="inline-flex items-center gap-1 rounded-lg bg-stone-100 px-2.5 py-1 text-xs font-semibold text-stone-700 hover:bg-stone-200"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Thêm vật tư
-                </button>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              {supplyRows.map((row, idx) => (
-                <div
-                  key={idx}
-                  className="grid grid-cols-1 gap-2 rounded-lg border border-stone-200 bg-stone-50/70 p-2.5 sm:grid-cols-12 sm:items-end"
-                >
-                  <div className="sm:col-span-6">
-                    <MedicineSearchSelect
-                      items={medicalSupplies}
-                      value={row.herb_id}
-                      onChange={(m) =>
-                        setSupplyRows((prev) =>
-                          prev.map((r, i) =>
-                            i === idx
-                              ? {
-                                  ...r,
-                                  herb_id: m ? String(m.id) : '',
-                                  supply_name: m ? m.name : '',
-                                  unit: m?.unit || 'Cái',
-                                  unit_price: m ? String(m.unit_price) : '0',
-                                }
-                              : r
-                          )
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <input
-                      type="number"
-                      min="1"
-                      disabled={locked}
-                      value={row.quantity}
-                      onChange={(e) =>
-                        setSupplyRows((prev) =>
-                          prev.map((r, i) => (i === idx ? { ...r, quantity: e.target.value } : r))
-                        )
-                      }
-                      className="w-full rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-xs"
-                    />
-                  </div>
-                  <div className="sm:col-span-3">
-                    <input
-                      type="text"
-                      disabled={locked}
-                      value={row.notes}
-                      onChange={(e) =>
-                        setSupplyRows((prev) =>
-                          prev.map((r, i) => (i === idx ? { ...r, notes: e.target.value } : r))
-                        )
-                      }
-                      placeholder="Ghi chú..."
-                      className="w-full rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-xs"
-                    />
-                  </div>
-                  <div className="flex justify-end sm:col-span-1">
-                    {!locked && (
-                      <button
-                        type="button"
-                        onClick={() => setSupplyRows((prev) => prev.filter((_, i) => i !== idx))}
-                        className="rounded p-1 text-stone-400 hover:bg-rose-50 hover:text-rose-600"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200 pt-3">
@@ -1316,7 +1221,6 @@ export function PrescriptionOrderModal({
                     usageInstructions,
                     herbRows: herbRows.filter((h) => h.herb_name.trim().length > 0),
                     pillRows: pillRows.filter((p) => p.medicine_name.trim().length > 0),
-                    supplyRows: supplyRows.filter((s) => s.supply_name.trim().length > 0),
                   })
                 }
                 className="rounded-xl bg-blue-600 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
@@ -1347,6 +1251,138 @@ function generateNextPatientCode(existingPatients: Patient[]): string {
   return `${yearPrefix}${String(maxNum + 1).padStart(8, '0')}`
 }
 
+export interface OpenDossierInfo {
+  count: number
+  latestStatus: string
+  room: string
+  firstVisitDate: string
+  latestVisitDate: string
+}
+
+export async function checkPatientOpenDossier(patientId: number): Promise<OpenDossierInfo | null> {
+  const { data, error } = await supabase
+    .from('medical_records')
+    .select('id, visit_date, room, exam_status')
+    .eq('patient_id', patientId)
+    .neq('exam_status', 'Hoàn tất')
+    .order('visit_date', { ascending: true })
+
+  if (error || !data || data.length === 0) return null
+  const first = data[0]
+  const latest = data[data.length - 1]
+  return {
+    count: data.length,
+    latestStatus: latest.exam_status || 'Đang điều trị',
+    room: latest.room || CLINIC_ROOMS[0],
+    firstVisitDate: first.visit_date,
+    latestVisitDate: latest.visit_date,
+  }
+}
+
+export async function createNewDossierForPatient(params: {
+  userId: string
+  patientId: number
+  roomName: string
+  examStatus: 'Chờ khám' | 'Đang điều trị'
+  doctorName?: string | null
+  appointmentId?: number | null
+}): Promise<
+  | { openDossier: OpenDossierInfo; recordId: null; treatmentSheetId: null; chartId: null }
+  | { openDossier: null; recordId: number; treatmentSheetId: number; chartId: number }
+> {
+  const existingOpen = await checkPatientOpenDossier(params.patientId)
+  if (existingOpen) {
+    return { openDossier: existingOpen, recordId: null, treatmentSheetId: null, chartId: null }
+  }
+
+  const now = new Date()
+  const nowIso = now.toISOString()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const chartNumber = `BA${String(now.getFullYear()).slice(-2)}${pad(now.getMonth() + 1)}${pad(now.getDate())}${Math.floor(1000 + Math.random() * 9000)}`
+
+  // 1. Create a brand-new blank Hồ sơ bệnh án (outpatient_medical_charts)
+  const { data: chart, error: chartErr } = await supabase
+    .from('outpatient_medical_charts')
+    .insert({
+      user_id: params.userId,
+      patient_id: params.patientId,
+      chart_number: chartNumber,
+      admission_date: nowIso,
+      department: 'Khám bệnh',
+      room: params.roomName,
+      status: 'Đang điều trị',
+    })
+    .select('id')
+    .single()
+  if (chartErr || !chart) throw chartErr ?? new Error('Không thể khởi tạo hồ sơ bệnh án mới.')
+
+  // 2. Fetch the 1-1 Phiếu điều trị (treatment_sheets) auto-created by DB trigger trg_chart_auto_treatment_sheet
+  const { data: autoSheet } = await supabase
+    .from('treatment_sheets')
+    .select('id')
+    .eq('chart_id', chart.id)
+    .maybeSingle()
+
+  let sheetId = autoSheet?.id ?? null
+  if (sheetId != null) {
+    if (params.doctorName) {
+      await supabase
+        .from('treatment_sheets')
+        .update({ doctor_name: params.doctorName })
+        .eq('id', sheetId)
+    }
+  } else {
+    const { data: insertedSheet, error: sheetErr } = await supabase
+      .from('treatment_sheets')
+      .insert({
+        user_id: params.userId,
+        chart_id: chart.id,
+        sheet_number: 1,
+        doctor_name: params.doctorName ?? null,
+      })
+      .select('id')
+      .single()
+    if (sheetErr || !insertedSheet) {
+      throw sheetErr ?? new Error('Không thể khởi tạo phiếu điều trị mới.')
+    }
+    sheetId = insertedSheet.id
+  }
+
+  // 3. Create the first completely BLANK Ngày khám (medical_records) in this dossier
+  const { data: rec, error: recErr } = await supabase
+    .from('medical_records')
+    .insert({
+      user_id: params.userId,
+      patient_id: params.patientId,
+      treatment_sheet_id: sheetId,
+      appointment_id: params.appointmentId ?? null,
+      visit_date: nowIso,
+      room: params.roomName,
+      exam_status: params.examStatus,
+      doctor_name: params.doctorName ?? null,
+      tcm_diagnosis: null,
+      icd_diagnoses: [],
+      symptoms: null,
+      notes: null,
+      vital_signs: {},
+      consultation_fee: 0,
+      total_amount: 0,
+      dosage_days: 0,
+      payment_method: 'Tiền mặt',
+      payment_status: 'Chưa thanh toán',
+    })
+    .select('id')
+    .single()
+  if (recErr || !rec) throw recErr ?? new Error('Không thể tạo lượt khám mới.')
+
+  return {
+    openDossier: null,
+    recordId: rec.id,
+    treatmentSheetId: sheetId,
+    chartId: chart.id,
+  }
+}
+
 export function ReceivePatientModal({
   open,
   patients,
@@ -1357,6 +1393,7 @@ export function ReceivePatientModal({
   saving,
   onClose,
   onConfirm,
+  onOpenExistingDossier,
   onPatientCreated,
 }: {
   open: boolean
@@ -1368,6 +1405,7 @@ export function ReceivePatientModal({
   saving: boolean
   onClose: () => void
   onConfirm: (patientId: number, room: string, examStatus: 'Chờ khám' | 'Đang điều trị') => Promise<void>
+  onOpenExistingDossier?: (patientId: number) => void
   onPatientCreated?: (patient: Patient) => void
 }) {
   const { user } = useAuth()
@@ -1375,6 +1413,8 @@ export function ReceivePatientModal({
   const [room, setRoom] = useState(defaultRoom)
   const [examStatus, setExamStatus] = useState<'Chờ khám' | 'Đang điều trị'>(defaultStatus)
   const [localCreatedPatients, setLocalCreatedPatients] = useState<Patient[]>([])
+  const [checkingDossier, setCheckingDossier] = useState(false)
+  const [openDossier, setOpenDossier] = useState<OpenDossierInfo | null>(null)
 
   // Quick create patient sub-view
   const [creatingMode, setCreatingMode] = useState(false)
@@ -1407,8 +1447,31 @@ export function ReceivePatientModal({
       setExamStatus(defaultStatus)
       setCreatingMode(false)
       setCreateError(null)
+      setOpenDossier(null)
+      setCheckingDossier(false)
     }
   }, [open, defaultRoom, defaultStatus])
+
+  // Check whether selected patient already has an open dossier (Chờ khám / Đang điều trị)
+  useEffect(() => {
+    if (!open || !patientId) {
+      setOpenDossier(null)
+      setCheckingDossier(false)
+      return
+    }
+    let cancelled = false
+    setCheckingDossier(true)
+    setOpenDossier(null)
+    void checkPatientOpenDossier(Number(patientId)).then((info) => {
+      if (!cancelled) {
+        setOpenDossier(info)
+        setCheckingDossier(false)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [open, patientId])
 
   const openCreatePatientForm = (initialQuery = '') => {
     const trimmed = initialQuery.trim()
@@ -1640,7 +1703,8 @@ export function ReceivePatientModal({
                 <select
                   value={room}
                   onChange={(e) => setRoom(e.target.value)}
-                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600"
+                  disabled={Boolean(openDossier)}
+                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:text-stone-400"
                 >
                   {CLINIC_ROOMS.map((r) => (
                     <option key={r} value={r}>
@@ -1654,13 +1718,43 @@ export function ReceivePatientModal({
                 <select
                   value={examStatus}
                   onChange={(e) => setExamStatus(e.target.value as 'Chờ khám' | 'Đang điều trị')}
-                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600"
+                  disabled={Boolean(openDossier)}
+                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:text-stone-400"
                 >
                   <option value="Chờ khám">Chờ khám</option>
                   <option value="Đang điều trị">Đang điều trị</option>
                 </select>
               </div>
             </div>
+
+            {checkingDossier && (
+              <div className="rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-xs text-stone-500">
+                Đang kiểm tra hồ sơ khám bệnh của bệnh nhân...
+              </div>
+            )}
+
+            {!checkingDossier && openDossier && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <div className="space-y-1">
+                    <p className="font-bold text-amber-900">
+                      Bệnh nhân hiện đang có hồ sơ bệnh đang mở!
+                    </p>
+                    <p className="text-amber-800">
+                      Trạng thái: <strong>{openDossier.latestStatus}</strong> •{' '}
+                      <strong>{openDossier.count}</strong> ngày khám • Ngày nhận bệnh:{' '}
+                      <strong>{formatDateTime(openDossier.firstVisitDate)}</strong> •{' '}
+                      {openDossier.room}
+                    </p>
+                    <p className="text-[11.5px] text-amber-700">
+                      Vui lòng mở hồ sơ đang khám để tiếp tục điều trị hoặc kết thúc hồ sơ hiện tại
+                      trước khi mở hồ sơ mới.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 border-t border-stone-200 pt-3">
@@ -1669,16 +1763,30 @@ export function ReceivePatientModal({
               onClick={onClose}
               className="rounded-xl border border-stone-200 px-4 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
             >
-              Hủy
+              Đóng
             </button>
-            <button
-              type="button"
-              disabled={!patientId || saving}
-              onClick={() => void onConfirm(Number(patientId), room, examStatus)}
-              className="rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
-            >
-              {saving ? 'Đang xử lý...' : confirmLabel}
-            </button>
+            {openDossier && onOpenExistingDossier ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose()
+                  onOpenExistingDossier(Number(patientId))
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-5 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+              >
+                Mở hồ sơ đang khám
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!patientId || saving || checkingDossier || Boolean(openDossier)}
+                onClick={() => void onConfirm(Number(patientId), room, examStatus)}
+                className="rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+              >
+                {saving ? 'Đang xử lý...' : confirmLabel}
+              </button>
+            )}
           </div>
         </div>
       )}

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, Phone, Search, UserPlus, X } from 'lucide-react'
+import { scoreVietnameseMatch } from '../lib/format'
 import type { Patient } from '../types/database'
 
 interface PatientSearchSelectProps {
@@ -9,16 +10,6 @@ interface PatientSearchSelectProps {
   placeholder?: string
   required?: boolean
   onCreateNew?: (initialQuery: string) => void
-}
-
-function normalizeVietnamese(str: string): string {
-  return str
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .toLowerCase()
-    .trim()
 }
 
 function normalizePhone(str: string): string {
@@ -58,18 +49,25 @@ export function PatientSearchSelect({
     const trimmed = query.trim()
     if (!trimmed) return patients
 
-    const normQuery = normalizeVietnamese(trimmed)
     const digitsQuery = normalizePhone(trimmed)
+    const scored: { item: Patient; score: number }[] = []
 
-    return patients.filter((p) => {
-      const matchName = normalizeVietnamese(p.full_name).includes(normQuery)
-      const matchCode = normalizeVietnamese(p.patient_code).includes(normQuery)
-      const matchPhone =
-        digitsQuery.length > 0 && normalizePhone(p.phone ?? '').includes(digitsQuery)
-      const matchCccd =
-        digitsQuery.length > 0 && normalizePhone(p.cccd ?? '').includes(digitsQuery)
-      return matchName || matchCode || matchPhone || matchCccd
-    })
+    for (const p of patients) {
+      const haystack = `${p.full_name} ${p.patient_code} ${normalizePhone(p.phone ?? '')} ${normalizePhone(p.cccd ?? '')}`
+      let score = scoreVietnameseMatch(haystack, trimmed)
+      if (score === 0 && digitsQuery.length > 0) {
+        if (
+          normalizePhone(p.phone ?? '').includes(digitsQuery) ||
+          normalizePhone(p.cccd ?? '').includes(digitsQuery)
+        ) {
+          score = 2
+        }
+      }
+      if (score > 0) scored.push({ item: p, score })
+    }
+
+    scored.sort((a, b) => b.score - a.score)
+    return scored.map((s) => s.item)
   }, [patients, query])
 
   const handleSelect = (patient: Patient) => {

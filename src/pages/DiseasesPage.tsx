@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   AlertCircle,
@@ -10,6 +10,7 @@ import {
   Edit2,
   ListFilter,
   Plus,
+  RefreshCw,
   RotateCcw,
   Trash2,
 } from 'lucide-react'
@@ -17,6 +18,8 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { Modal } from '../components/Modal'
 import {
+  fetchLatestIcd10Catalog,
+  fetchLatestIcdYhctCatalog,
   loadIcd10Catalog,
   loadIcdYhctCatalog,
   mergeCatalogItemsWithDb,
@@ -82,6 +85,7 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
   const [loadError, setLoadError] = useState<string | null>(null)
 
   const [filters, setFilters] = useState<ColumnFilters>(emptyFilters)
+  const deferredFilters = useDeferredValue(filters)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(50)
 
@@ -94,6 +98,8 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
   const [saving, setSaving] = useState(false)
 
   const [syncingDb, setSyncingDb] = useState(false)
+  const [syncMode, setSyncMode] = useState<'update' | 'save' | null>(null)
+  const [syncStage, setSyncStage] = useState<string>('')
   const [syncProgress, setSyncProgress] = useState<{ done: number; total: number } | null>(null)
 
   const loadAll = useCallback(async () => {
@@ -147,13 +153,13 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
   )
 
   const filteredItems = useMemo(() => {
-    const fCode = normalizeVietnameseSearch(filters.icd_code)
-    const fName = normalizeVietnameseSearch(filters.name_vi)
-    const fDiseaseGroup = normalizeVietnameseSearch(filters.disease_group)
-    const fChronic = normalizeVietnameseSearch(filters.is_chronic)
-    const fDesc = normalizeVietnameseSearch(filters.description)
-    const fActive = normalizeVietnameseSearch(filters.is_active)
-    const fNotPrimary = normalizeVietnameseSearch(filters.not_primary)
+    const fCode = normalizeVietnameseSearch(deferredFilters.icd_code)
+    const fName = normalizeVietnameseSearch(deferredFilters.name_vi)
+    const fDiseaseGroup = normalizeVietnameseSearch(deferredFilters.disease_group)
+    const fChronic = normalizeVietnameseSearch(deferredFilters.is_chronic)
+    const fDesc = normalizeVietnameseSearch(deferredFilters.description)
+    const fActive = normalizeVietnameseSearch(deferredFilters.is_active)
+    const fNotPrimary = normalizeVietnameseSearch(deferredFilters.not_primary)
 
     if (
       !fCode &&
@@ -174,6 +180,10 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
       if (fCode && !item.icd_code.toLowerCase().includes(fCode)) return false
 
       if (nameTokens.length > 0) {
+        // Fast pre-check against pre-computed accent-free search_key before per-field normalize
+        for (let i = 0; i < nameTokens.length; i++) {
+          if (!item.search_key.includes(nameTokens[i])) return false
+        }
         const nameNorm = normalizeVietnameseSearch(
           `${item.name_vi} ${item.name_en} ${item.yhct_name ?? ''}`
         )
@@ -183,6 +193,9 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
       }
 
       if (dgTokens.length > 0) {
+        for (let i = 0; i < dgTokens.length; i++) {
+          if (!item.search_key.includes(dgTokens[i])) return false
+        }
         const dgNorm = normalizeVietnameseSearch(item.disease_group)
         for (let i = 0; i < dgTokens.length; i++) {
           if (!dgNorm.includes(dgTokens[i])) return false
@@ -210,7 +223,7 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
 
       return true
     })
-  }, [currentItems, filters])
+  }, [currentItems, deferredFilters])
 
   useEffect(() => {
     setPage(1)
@@ -271,7 +284,7 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
       description:
         activeTab === 'ICD10'
           ? 'TT 06/2026/TT-BYT ngày 02/04/2026'
-          : 'QĐ 2552/QĐ-BYT (Phụ lục I)',
+          : 'QĐ 7603/QĐ-BYT & QĐ 1978/QĐ-BYT',
     })
     setModalOpen(true)
   }
@@ -329,7 +342,7 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
           form.description.trim() ||
           (activeTab === 'ICD10'
             ? 'TT 06/2026/TT-BYT ngày 02/04/2026'
-            : 'QĐ 2552/QĐ-BYT'),
+            : 'QĐ 7603/QĐ-BYT & QĐ 1978/QĐ-BYT'),
         chapter_code: editingItem?.chapter_code || null,
         section_id: editingItem?.section_id || null,
         type_code: editingItem?.type_code || null,
@@ -420,6 +433,8 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
     }
 
     setSyncingDb(true)
+    setSyncMode('save')
+    setSyncStage(`Đang nạp danh mục ${activeTab} vào Supabase...`)
     const rowsToUpsert = itemsToSync.map((item) => ({
       user_id: user.id,
       catalog_type: activeTab,
@@ -472,6 +487,128 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
       onNotify(err instanceof Error ? err.message : 'Đồng bộ CSDL gặp lỗi.', 'error')
     } finally {
       setSyncingDb(false)
+      setSyncMode(null)
+      setSyncStage('')
+      setSyncProgress(null)
+    }
+  }
+
+  const handleUpdateFromOfficialSource = async () => {
+    if (!user || !isManager || syncingDb) return
+    if (
+      !window.confirm(
+        `Kiểm tra, tải danh mục ${activeTab} mới nhất từ nguồn chuẩn Bộ Y tế và cập nhật đồng bộ lên CSDL Supabase?\n(Các mã bệnh tùy chỉnh và đánh dấu Hay dùng/Mãn tính của phòng khám vẫn được giữ nguyên.)`
+      )
+    ) {
+      return
+    }
+
+    setSyncingDb(true)
+    setSyncMode('update')
+    setSyncStage(`Đang tải danh mục ${activeTab} mới nhất từ nguồn chuẩn Bộ Y tế...`)
+    setSyncProgress({ done: 0, total: 1 })
+
+    try {
+      let freshItems: CatalogDiseaseItem[] = []
+      let fromUpstream = false
+      let upstreamVersion = ''
+
+      if (activeTab === 'ICDYHCT') {
+        const baseIcd10 = icd10Bundle ?? (await loadIcd10Catalog())
+        const result = await fetchLatestIcdYhctCatalog(baseIcd10)
+        setYhctBundle(result.bundle)
+        freshItems = result.bundle.items
+        fromUpstream = result.fromUpstream
+        upstreamVersion = result.upstreamVersion
+      } else {
+        const result = await fetchLatestIcd10Catalog()
+        setIcd10Bundle(result.bundle)
+        freshItems = result.bundle.items
+        fromUpstream = result.fromUpstream
+        upstreamVersion = result.upstreamVersion
+      }
+
+      // Preserve local clinic flags (is_favorite, is_chronic, notes) while refreshing official fields
+      const existingByCode = new Map<string, Disease>()
+      for (const row of dbRows) {
+        if ((row.catalog_type || 'ICD10').toUpperCase() === activeTab) {
+          existingByCode.set(row.icd_code.trim().toUpperCase(), row)
+        }
+      }
+
+      const rowsToUpsert = freshItems.map((item) => {
+        const existing = existingByCode.get(item.icd_code.trim().toUpperCase())
+        return {
+          user_id: user.id,
+          catalog_type: activeTab,
+          icd_code: item.icd_code,
+          name_vi: item.name_vi,
+          name_en: item.name_en || null,
+          yhct_name: item.yhct_name,
+          disease_group: item.disease_group || null,
+          is_chronic: existing ? existing.is_chronic : item.is_chronic,
+          group_code: item.group_code || null,
+          group_name: item.group_name || null,
+          description: item.description,
+          chapter_code: item.chapter_code || null,
+          section_id: item.section_id || null,
+          type_code: item.type_code || null,
+          is_leaf: item.is_leaf,
+          is_active: item.is_active,
+          not_primary_diagnosis: item.not_primary_diagnosis,
+          superseded: item.superseded,
+          mortality_only: item.mortality_only,
+          sex_restriction: item.sex_restriction,
+          dagger_asterisk: item.dagger_asterisk,
+          coding_guidance: item.coding_guidance || null,
+          replaced_by: item.replaced_by || null,
+          is_favorite: existing ? existing.is_favorite : item.is_favorite,
+          is_custom: false,
+          source_standard: item.source_standard,
+          notes: existing ? existing.notes : item.notes,
+        }
+      })
+
+      const BATCH_SIZE = 500
+      setSyncStage(`Đang cập nhật đồng bộ ${activeTab} lên Supabase...`)
+      setSyncProgress({ done: 0, total: rowsToUpsert.length })
+
+      for (let i = 0; i < rowsToUpsert.length; i += BATCH_SIZE) {
+        const batch = rowsToUpsert.slice(i, i + BATCH_SIZE)
+        const { error } = await supabase
+          .from('diseases')
+          .upsert(batch, { onConflict: 'clinic_id,catalog_type,icd_code' })
+        if (error) throw error
+        setSyncProgress({
+          done: Math.min(i + BATCH_SIZE, rowsToUpsert.length),
+          total: rowsToUpsert.length,
+        })
+      }
+
+      const { data: refreshedDb, error: dbErr } = await supabase
+        .from('diseases')
+        .select('*')
+        .order('icd_code', { ascending: true })
+        .limit(25000)
+      if (!dbErr && refreshedDb) {
+        setDbRows(refreshedDb)
+      }
+
+      const sourceNote = fromUpstream
+        ? `nguồn chuẩn Bộ Y tế (VN Core ${upstreamVersion})`
+        : `gói dữ liệu cục bộ mới nhất (${upstreamVersion})`
+      onNotify(
+        `Đã cập nhật ${rowsToUpsert.length.toLocaleString('vi-VN')} mã ${activeTab} từ ${sourceNote} và đồng bộ CSDL Supabase.`
+      )
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : `Cập nhật danh mục ${activeTab} gặp lỗi.`,
+        'error'
+      )
+    } finally {
+      setSyncingDb(false)
+      setSyncMode(null)
+      setSyncStage('')
       setSyncProgress(null)
     }
   }
@@ -645,13 +782,29 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
               <>
                 <button
                   type="button"
+                  onClick={() => void handleUpdateFromOfficialSource()}
+                  disabled={loading || syncingDb}
+                  title={`Kiểm tra, tải danh mục ${activeTab} mới nhất từ nguồn chuẩn Bộ Y tế và đồng bộ CSDL`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-60"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${syncMode === 'update' ? 'animate-spin' : ''}`}
+                  />
+                  {syncMode === 'update' && syncProgress && syncProgress.total > 1
+                    ? `${syncProgress.done.toLocaleString('vi-VN')}/${syncProgress.total.toLocaleString('vi-VN')}`
+                    : syncMode === 'update'
+                      ? 'Đang tải...'
+                      : 'Cập nhật'}
+                </button>
+                <button
+                  type="button"
                   onClick={() => void handleSyncToDatabase()}
                   disabled={loading || syncingDb}
                   title={`Nạp toàn bộ danh mục ${activeTab} vào bảng diseases trên Supabase`}
                   className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
                 >
                   <Database className="h-3.5 w-3.5" />
-                  {syncingDb && syncProgress
+                  {syncMode === 'save' && syncProgress
                     ? `${syncProgress.done.toLocaleString('vi-VN')}/${syncProgress.total.toLocaleString('vi-VN')}`
                     : 'Lưu CSDL'}
                 </button>
@@ -672,7 +825,7 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
         {syncingDb && syncProgress && (
           <div className="border-b border-emerald-200 bg-emerald-50/70 px-4 py-2.5">
             <div className="mb-1 flex items-center justify-between text-xs font-semibold text-emerald-900">
-              <span>Đang nạp danh mục {activeTab} vào Supabase...</span>
+              <span>{syncStage || `Đang nạp danh mục ${activeTab} vào Supabase...`}</span>
               <span>
                 {Math.round((syncProgress.done / Math.max(1, syncProgress.total)) * 100)}%
               </span>
@@ -970,6 +1123,22 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
             )}
           </div>
 
+          {activeTab === 'ICDYHCT' && (
+            <div>
+              <label className="mb-1 block text-xs font-medium text-stone-700">
+                Mã ICD-10 tương ứng (TT 06/2026/TT-BYT)
+              </label>
+              <input
+                type="text"
+                disabled={!isManager}
+                value={form.group_code}
+                onChange={(e) => setForm({ ...form, group_code: e.target.value.toUpperCase() })}
+                placeholder="VD: M54.2, K64"
+                className="w-full rounded-xl border border-stone-200 px-3 py-2 font-mono text-sm uppercase outline-none focus:border-blue-500 disabled:bg-stone-100 disabled:text-stone-600"
+              />
+            </div>
+          )}
+
           <div>
             <label className="mb-1 block text-xs font-medium text-stone-700">Mô tả</label>
             <input
@@ -1032,7 +1201,13 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
 
           {editingItem?.coding_guidance && (
             <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950">
-              <p className="font-semibold">Hướng dẫn mã hóa (TT 06/2026/TT-BYT):</p>
+              <p className="font-semibold">
+                Hướng dẫn mã hóa (
+                {activeTab === 'ICD10'
+                  ? 'TT 06/2026/TT-BYT'
+                  : 'QĐ 7603 / QĐ 1978 / QĐ 2552 / QĐ 2738'}
+                ):
+              </p>
               <p className="mt-1 whitespace-pre-line leading-relaxed">
                 {editingItem.coding_guidance}
               </p>

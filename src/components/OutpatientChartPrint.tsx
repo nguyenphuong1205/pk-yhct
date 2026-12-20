@@ -513,18 +513,18 @@ export function OutpatientChartPrint({
         </div>
 
         {/* Signatures Page 1 */}
-        <div className="mt-4 grid grid-cols-3 text-center text-[11.5px]">
+        <div className="mt-5 grid grid-cols-3 text-center text-[11.5px]">
           <div>
             <p className="invisible italic">&nbsp;</p>
             <p className="font-bold">Giám đốc</p>
             <p className="italic">(Ký, ghi rõ họ tên và đóng dấu)</p>
-            {d.director_name && <p className="mt-12 font-bold">{d.director_name}</p>}
+            {d.director_name && <p className="mt-16 font-bold">{d.director_name}</p>}
           </div>
           <div>
             <p className="invisible italic">&nbsp;</p>
             <p className="font-bold">Trưởng khoa</p>
             <p className="italic">(Ký và ghi rõ họ tên)</p>
-            {d.head_of_dept_name && <p className="mt-12 font-bold">{d.head_of_dept_name}</p>}
+            {d.head_of_dept_name && <p className="mt-16 font-bold">{d.head_of_dept_name}</p>}
           </div>
           <div>
             <p className="italic">
@@ -532,7 +532,7 @@ export function OutpatientChartPrint({
             </p>
             <p className="font-bold">Thầy thuốc khám bệnh, chữa bệnh</p>
             <p className="italic">(Ký và ghi rõ họ tên)</p>
-            {d.treating_doctor_name && <p className="mt-12 font-bold">{d.treating_doctor_name}</p>}
+            {d.treating_doctor_name && <p className="mt-16 font-bold">{d.treating_doctor_name}</p>}
           </div>
         </div>
       </section>
@@ -732,7 +732,7 @@ export function OutpatientChartPrint({
             </p>
             <p className="mt-1 font-bold">Thầy thuốc khám bệnh, chữa bệnh</p>
             <p className="italic">(Ký, ghi rõ họ tên)</p>
-            {d.treating_doctor_name && <p className="mt-14 font-bold">{d.treating_doctor_name}</p>}
+            {d.treating_doctor_name && <p className="mt-16 font-bold">{d.treating_doctor_name}</p>}
           </div>
         </div>
       </section>
@@ -864,7 +864,7 @@ export function OutpatientChartPrint({
               </p>
               <p className="mt-1 font-bold">Thầy thuốc khám bệnh, chữa bệnh</p>
               <p className="italic">(Ký, ghi rõ họ tên)</p>
-              {d.treating_doctor_name && <p className="mt-12 font-bold">{d.treating_doctor_name}</p>}
+              {d.treating_doctor_name && <p className="mt-16 font-bold">{d.treating_doctor_name}</p>}
             </div>
           </div>
         </div>
@@ -885,20 +885,23 @@ export function TreatmentSheetPrint({
   room,
   formData: d,
   treatmentSheets,
-}: ChartPrintProps) {
+  diagnosisOverride,
+}: ChartPrintProps & { diagnosisOverride?: string }) {
   const clinicName =
     clinic?.name || profile?.clinic_name || 'Phòng chẩn trị Y học Cổ truyền Minh Quân'
   const ageVal = calculateAge(patient.date_of_birth).replace(/\D/g, '') || null
-  const diagSummary = [
-    d.yhhd_exam_main
-      ? `${d.yhhd_exam_main_code ? `${d.yhhd_exam_main_code} - ` : ''}${d.yhhd_exam_main}`
-      : '',
-    d.yhct_exam_main
-      ? `${d.yhct_exam_main_code ? `${d.yhct_exam_main_code} - ` : ''}${d.yhct_exam_main}`
-      : '',
-  ]
-    .filter(Boolean)
-    .join(' / ')
+  const diagSummary =
+    (diagnosisOverride && diagnosisOverride.trim()) ||
+    [
+      d.yhhd_exam_main
+        ? `${d.yhhd_exam_main_code ? `${d.yhhd_exam_main_code} - ` : ''}${d.yhhd_exam_main}`
+        : '',
+      d.yhct_exam_main
+        ? `${d.yhct_exam_main_code ? `${d.yhct_exam_main_code} - ` : ''}${d.yhct_exam_main}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' / ')
 
   const MIN_ROWS = 18
   const paddedRows: (TreatmentSheetEntry | null)[] = [
@@ -911,46 +914,95 @@ export function TreatmentSheetPrint({
       className="bg-white text-black"
       style={{ fontFamily: '"Times New Roman", Times, serif', fontSize: '12px', lineHeight: 1.45 }}
     >
-      {/* Header */}
+      {/* Header matching PHIẾU ĐIỀU TRỊ (Dành cho bệnh án YHCT) */}
       <div className="grid grid-cols-12 items-start gap-2 text-[11.5px]">
-        <div className="col-span-4 space-y-0.5">
-          <p className="font-bold uppercase">BỆNH VIỆN: {clinicName}</p>
-          <p>KHOA: {department || 'Khám bệnh'}</p>
+        <div className="col-span-4 space-y-1">
+          <div className="flex items-baseline gap-1">
+            <span className="shrink-0 font-bold uppercase">BỆNH VIỆN</span>
+            <span className="min-w-0 flex-1 border-b border-dotted border-black px-1 font-bold uppercase">
+              {clinicName}
+            </span>
+          </div>
+          <div className="flex items-baseline gap-1">
+            <span className="shrink-0 uppercase">KHOA:</span>
+            <span className="min-w-0 flex-1 border-b border-dotted border-black px-1">
+              {department || 'Y học cổ truyền'}
+            </span>
+          </div>
         </div>
         <div className="col-span-4 text-center">
-          <p className="text-[15px] font-bold uppercase">PHIẾU ĐIỀU TRỊ</p>
+          <p className="text-[15.5px] font-bold uppercase tracking-wide">PHIẾU ĐIỀU TRỊ</p>
           <p className="text-[12.5px] font-bold">(Dành cho bệnh án YHCT)</p>
-          <p className="mt-0.5">Tờ số: {d.sheet_number || '1'}</p>
+          <p className="mt-0.5">
+            Tờ số:{' '}
+            <span className="inline-block min-w-[48px] border-b border-dotted border-black text-center">
+              {d.sheet_number || '1'}
+            </span>
+          </p>
         </div>
-        <div className="col-span-4 space-y-0.5 pl-4">
-          <p>Số vào viện: {chartNumber || '................'}</p>
-          <p>Buồng: {room || 'PK01'}</p>
-          <p>Giường: {d.bed || '................'}</p>
+        <div className="col-span-4 space-y-1 pl-4">
+          <div className="flex items-baseline gap-1">
+            <span className="shrink-0">Số vào viện:</span>
+            <span className="min-w-0 flex-1 border-b border-dotted border-black px-1 font-semibold">
+              {chartNumber || '\u00A0'}
+            </span>
+          </div>
+          <div className="flex items-baseline gap-1">
+            <span className="shrink-0">Buồng:</span>
+            <span className="min-w-0 flex-1 border-b border-dotted border-black px-1">
+              {room || '\u00A0'}
+            </span>
+          </div>
+          <div className="flex items-baseline gap-1">
+            <span className="shrink-0">Giường:</span>
+            <span className="min-w-0 flex-1 border-b border-dotted border-black px-1">
+              {d.bed || '\u00A0'}
+            </span>
+          </div>
         </div>
       </div>
 
       {/* Patient strip */}
-      <div className="mt-3 space-y-1 text-[12px]">
-        <div className="flex flex-wrap items-baseline gap-3">
-          <span className="flex-1">
-            Họ tên người bệnh: <strong className="uppercase">{patient.full_name}</strong>
-          </span>
-          <span>Tuổi: {ageVal ?? '.....'}</span>
-          <span>Giới: {patient.gender || '.....'}</span>
+      <div className="mt-4 space-y-1.5 text-[12.5px]">
+        <div className="flex items-baseline gap-3">
+          <div className="flex flex-1 items-baseline gap-1">
+            <span className="shrink-0">Họ tên người bệnh:</span>
+            <span className="flex-1 border-b border-dotted border-black px-1 font-bold uppercase">
+              {patient.full_name}
+            </span>
+          </div>
+          <div className="flex w-[110px] items-baseline gap-1">
+            <span className="shrink-0">Tuổi:</span>
+            <span className="flex-1 border-b border-dotted border-black px-1 text-center">
+              {ageVal ?? '\u00A0'}
+            </span>
+          </div>
+          <div className="flex w-[110px] items-baseline gap-1">
+            <span className="shrink-0">Giới:</span>
+            <span className="flex-1 border-b border-dotted border-black px-1 text-center">
+              {patient.gender || '\u00A0'}
+            </span>
+          </div>
         </div>
-        <InlineDotted label="Chẩn đoán:" value={diagSummary} />
+        <div className="flex items-baseline gap-1">
+          <span className="shrink-0">Chẩn đoán:</span>
+          <span className="flex-1 border-b border-dotted border-black px-1">
+            {diagSummary || '\u00A0'}
+          </span>
+        </div>
+        <div className="h-[14px] border-b border-dotted border-black" />
       </div>
 
       {/* 3-column table */}
       <table className="mt-3 w-full border-collapse border border-black text-[11.5px]">
         <thead>
           <tr>
-            <th className="w-[92px] border border-black px-2 py-2 text-center font-bold uppercase">
+            <th className="w-[86px] border border-black px-2 py-2 text-center font-bold uppercase">
               NGÀY
               <br />
               GIỜ
             </th>
-            <th className="w-[44%] border border-black px-2 py-2 text-center font-bold uppercase">
+            <th className="w-[43%] border border-black px-2 py-2 text-center font-bold uppercase">
               DIỄN BIẾN BỆNH
             </th>
             <th className="border border-black px-2 py-2 text-center font-bold uppercase">

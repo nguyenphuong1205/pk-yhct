@@ -176,24 +176,36 @@ export function createDefaultChartFormData(
   const localDatetime = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`
   const localDate = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 
-  // Parse patient address parts best-effort ("Số nhà, Xã/Phường, Tỉnh/TP")
+  // Parse patient address parts best-effort ("Số nhà, Xã/Phường, Tỉnh/TP") as fallback
   const addrParts = (patient?.address ?? '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
-  let houseNumber = ''
-  let wardCommune = ''
-  let province = ''
+  let fallbackHouseNumber = ''
+  let fallbackWardCommune = ''
+  let fallbackProvince = ''
   if (addrParts.length >= 3) {
-    province = addrParts[addrParts.length - 1]
-    wardCommune = addrParts[addrParts.length - 2]
-    houseNumber = addrParts.slice(0, addrParts.length - 2).join(', ')
+    fallbackProvince = addrParts[addrParts.length - 1]
+    fallbackWardCommune = addrParts[addrParts.length - 2]
+    fallbackHouseNumber = addrParts.slice(0, addrParts.length - 2).join(', ')
   } else if (addrParts.length === 2) {
-    houseNumber = addrParts[0]
-    province = addrParts[1]
+    fallbackHouseNumber = addrParts[0]
+    fallbackProvince = addrParts[1]
   } else if (addrParts.length === 1) {
-    houseNumber = addrParts[0]
+    fallbackHouseNumber = addrParts[0]
   }
+
+  const houseNumber = (patient?.address_house_no ?? '').trim() || fallbackHouseNumber
+  const hamletStreet = (patient?.address_street ?? '').trim()
+  const wardCommune = (patient?.address_ward ?? '').trim() || fallbackWardCommune
+  const province = (patient?.address_province ?? '').trim() || fallbackProvince
+  const ethnicity = (patient?.ethnicity ?? '').trim() || 'Kinh'
+  const ethnicityCode = ethnicity.toLowerCase() === 'kinh' ? '01' : ''
+  const nationality = (patient?.nationality ?? '').trim() || 'Việt Nam'
+  const nationalityCode =
+    nationality.toLowerCase() === 'việt nam' || nationality.toLowerCase() === 'viet nam'
+      ? 'VN'
+      : ''
 
   return {
     managing_unit: 'SỞ Y TẾ TP. HỒ CHÍ MINH',
@@ -201,17 +213,17 @@ export function createDefaultChartFormData(
     bed: '',
     sheet_number: '1',
 
-    occupation: '',
-    ethnicity: 'Kinh',
-    ethnicity_code: '01',
-    nationality: 'Việt Nam',
-    nationality_code: 'VN',
+    occupation: (patient?.occupation ?? '').trim(),
+    ethnicity,
+    ethnicity_code: ethnicityCode,
+    nationality,
+    nationality_code: nationalityCode,
     house_number: houseNumber,
-    hamlet_street: '',
+    hamlet_street: hamletStreet,
     ward_commune: wardCommune,
     district: '',
     province,
-    workplace: patient?.company_name || '',
+    workplace: (patient?.company_name ?? '').trim() || (patient?.company_address ?? '').trim(),
     patient_category: '2', // Thu phí
     bhyt_number: '',
     bhyt_valid_from: '',
@@ -344,11 +356,21 @@ export function normalizeChartFormData(
     return defaults
   }
   const obj = raw as Partial<OutpatientChartFormData>
-  return {
-    ...defaults,
-    ...obj,
-    risk_factors: Array.isArray(obj.risk_factors) ? obj.risk_factors : defaults.risk_factors,
+  const merged = { ...defaults } as Record<string, unknown>
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === undefined || v === null) continue
+    if (typeof v === 'string') {
+      if (v.trim() !== '') {
+        merged[k] = v
+      }
+    } else {
+      merged[k] = v
+    }
   }
+  merged.risk_factors = Array.isArray(obj.risk_factors)
+    ? obj.risk_factors
+    : defaults.risk_factors
+  return merged as unknown as OutpatientChartFormData
 }
 
 export function normalizeTreatmentSheets(raw: unknown): TreatmentSheetEntry[] {

@@ -2,6 +2,29 @@ export function compareVi(a: string | null | undefined, b: string | null | undef
   return (a ?? '').localeCompare(b ?? '', 'vi', { sensitivity: 'base', numeric: true })
 }
 
+export function normalizeVietnameseText(str: string | null | undefined): string {
+  return (str ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .trim()
+}
+
+export function scoreVietnameseMatch(haystack: string, query: string): number {
+  const normQuery = normalizeVietnameseText(query)
+  if (!normQuery) return 1
+  const normHaystack = normalizeVietnameseText(haystack)
+  if (normHaystack.includes(normQuery)) return 2
+  const tokens = normQuery.split(/\s+/).filter(Boolean)
+  if (tokens.length === 0) return 1
+  for (let i = 0; i < tokens.length; i++) {
+    if (!normHaystack.includes(tokens[i])) return 0
+  }
+  return 1
+}
+
 export function formatCurrency(amount: number): string {
   return new Intl.NumberFormat('vi-VN', {
     style: 'currency',

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
+  AlertTriangle,
+  ArrowRight,
   Edit2,
   Eye,
   Plus,
@@ -14,7 +16,12 @@ import {
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { Modal } from '../components/Modal'
-import { CLINIC_ROOMS } from '../components/ClinicWorkbenchModals'
+import {
+  CLINIC_ROOMS,
+  checkPatientOpenDossier,
+  createNewDossierForPatient,
+} from '../components/ClinicWorkbenchModals'
+import type { OpenDossierInfo } from '../components/ClinicWorkbenchModals'
 import { VietnamAddressInput } from '../components/VietnamAddressInput'
 import {
   calculateAge,
@@ -26,6 +33,7 @@ import {
 import type { MedicalRecord, Patient } from '../types/database'
 
 interface PatientsPageProps {
+  onOpenPatientInClinic?: (patientId: number) => void
   onNotify: (message: string, type?: 'success' | 'error') => void
 }
 
@@ -55,7 +63,7 @@ const emptyForm = (nextCode: string): PatientFormState => ({
   company_address: '',
 })
 
-export function PatientsPage({ onNotify }: PatientsPageProps) {
+export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPageProps) {
   const { user, profile, isManager } = useAuth()
   const [patients, setPatients] = useState<Patient[]>([])
   const [loading, setLoading] = useState(true)
@@ -75,6 +83,8 @@ export function PatientsPage({ onNotify }: PatientsPageProps) {
   const [receiveRoom, setReceiveRoom] = useState(CLINIC_ROOMS[0])
   const [receiveStatus, setReceiveStatus] = useState<'Chờ khám' | 'Đang điều trị'>('Chờ khám')
   const [receiving, setReceiving] = useState(false)
+  const [checkingOpenDossier, setCheckingOpenDossier] = useState(false)
+  const [receiveOpenDossier, setReceiveOpenDossier] = useState<OpenDossierInfo | null>(null)
 
   const loadPatients = useCallback(async () => {
     setLoading(true)
@@ -147,27 +157,33 @@ export function PatientsPage({ onNotify }: PatientsPageProps) {
     setReceivePatient(patient)
     setReceiveRoom(CLINIC_ROOMS[0])
     setReceiveStatus('Chờ khám')
+    setReceiveOpenDossier(null)
+    setCheckingOpenDossier(true)
+    void checkPatientOpenDossier(patient.id).then((info) => {
+      setReceiveOpenDossier(info)
+      setCheckingOpenDossier(false)
+    })
   }
 
   const handleConfirmReceive = async () => {
     if (!user || !receivePatient) return
     setReceiving(true)
     try {
-      const { error } = await supabase.from('medical_records').insert({
-        user_id: user.id,
-        patient_id: receivePatient.id,
-        appointment_id: null,
-        visit_date: new Date().toISOString(),
-        room: receiveRoom,
-        exam_status: receiveStatus,
-        doctor_name: profile?.full_name || null,
-        consultation_fee: 0,
-        total_amount: 0,
-        dosage_days: 0,
-        payment_method: 'Tiền mặt',
-        payment_status: 'Chưa thanh toán',
+      const result = await createNewDossierForPatient({
+        userId: user.id,
+        patientId: receivePatient.id,
+        roomName: receiveRoom,
+        examStatus: receiveStatus,
+        doctorName: profile?.full_name || null,
       })
-      if (error) throw error
+      if (result.openDossier) {
+        setReceiveOpenDossier(result.openDossier)
+        onNotify(
+          `Bệnh nhân ${receivePatient.full_name} hiện đang có hồ sơ mở (${result.openDossier.latestStatus} • ${result.openDossier.count} ngày khám). Vui lòng tiếp tục khám hoặc kết thúc hồ sơ hiện tại.`,
+          'error'
+        )
+        return
+      }
       onNotify(
         `Đã nhận bệnh nhân ${receivePatient.full_name} vào ${receiveRoom} (${receiveStatus}).`
       )
@@ -781,7 +797,8 @@ export function PatientsPage({ onNotify }: PatientsPageProps) {
                 <select
                   value={receiveRoom}
                   onChange={(e) => setReceiveRoom(e.target.value)}
-                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600"
+                  disabled={Boolean(receiveOpenDossier)}
+                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:text-stone-400"
                 >
                   {CLINIC_ROOMS.map((r) => (
                     <option key={r} value={r}>
@@ -797,7 +814,8 @@ export function PatientsPage({ onNotify }: PatientsPageProps) {
                   onChange={(e) =>
                     setReceiveStatus(e.target.value as 'Chờ khám' | 'Đang điều trị')
                   }
-                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600"
+                  disabled={Boolean(receiveOpenDossier)}
+                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:text-stone-400"
                 >
                   <option value="Chờ khám">Chờ khám</option>
                   <option value="Đang điều trị">Đang điều trị</option>
@@ -805,23 +823,67 @@ export function PatientsPage({ onNotify }: PatientsPageProps) {
               </div>
             </div>
 
+            {checkingOpenDossier && (
+              <div className="rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-xs text-stone-500">
+                Đang kiểm tra hồ sơ khám bệnh của bệnh nhân...
+              </div>
+            )}
+
+            {!checkingOpenDossier && receiveOpenDossier && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <div className="space-y-1">
+                    <p className="font-bold text-amber-900">
+                      Bệnh nhân hiện đang có hồ sơ bệnh đang mở!
+                    </p>
+                    <p className="text-amber-800">
+                      Trạng thái: <strong>{receiveOpenDossier.latestStatus}</strong> •{' '}
+                      <strong>{receiveOpenDossier.count}</strong> ngày khám • Ngày nhận bệnh:{' '}
+                      <strong>{formatDateTime(receiveOpenDossier.firstVisitDate)}</strong> •{' '}
+                      {receiveOpenDossier.room}
+                    </p>
+                    <p className="text-[11.5px] text-amber-700">
+                      Vui lòng mở hồ sơ đang khám để tiếp tục điều trị hoặc kết thúc hồ sơ hiện tại
+                      trước khi mở hồ sơ mới.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="flex justify-end gap-2 border-t border-stone-200 pt-3">
               <button
                 type="button"
                 onClick={() => setReceivePatient(null)}
                 className="rounded-xl border border-stone-200 px-4 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
               >
-                Hủy
+                Đóng
               </button>
-              <button
-                type="button"
-                disabled={receiving}
-                onClick={() => void handleConfirmReceive()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
-              >
-                <Stethoscope className="h-3.5 w-3.5" />
-                {receiving ? 'Đang xử lý...' : 'Nhận bệnh'}
-              </button>
+              {receiveOpenDossier && onOpenPatientInClinic ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const patId = receivePatient.id
+                    setReceivePatient(null)
+                    onOpenPatientInClinic(patId)
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-5 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+                >
+                  Mở hồ sơ đang khám
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={receiving || checkingOpenDossier || Boolean(receiveOpenDossier)}
+                  onClick={() => void handleConfirmReceive()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                >
+                  <Stethoscope className="h-3.5 w-3.5" />
+                  {receiving ? 'Đang xử lý...' : 'Nhận bệnh'}
+                </button>
+              )}
             </div>
           </div>
         )}

@@ -3,7 +3,6 @@ import type { ReactNode } from 'react'
 import {
   Activity,
   BookOpen,
-  CalendarDays,
   ChevronDown,
   ChevronRight,
   ClipboardList,
@@ -23,7 +22,6 @@ import { useAuth } from '../contexts/AuthContext'
 export type NavKey =
   | 'dashboard'
   | 'patients'
-  | 'appointments'
   | 'records'
   | 'history'
   | 'invoices'
@@ -47,7 +45,6 @@ const DATA_SUB_ITEMS: NavItem[] = [
 const PRIMARY_NAV_ITEMS: NavItem[] = [
   { key: 'dashboard', label: 'Tổng quan', icon: LayoutDashboard },
   { key: 'patients', label: 'Bệnh nhân', icon: Users },
-  { key: 'appointments', label: 'Lịch hẹn', icon: CalendarDays },
   { key: 'records', label: 'Phòng khám', icon: ClipboardList },
   { key: 'history', label: 'Hồ sơ bệnh án', icon: FileHeart },
   { key: 'invoices', label: 'Hóa đơn điện tử', icon: Receipt },

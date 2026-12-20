@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, Search, X } from 'lucide-react'
-import { formatCurrency } from '../lib/format'
+import { formatCurrency, scoreVietnameseMatch } from '../lib/format'
 import type { Herb } from '../types/database'
 
 interface MedicineSearchSelectProps {
@@ -10,16 +10,6 @@ interface MedicineSearchSelectProps {
   placeholder?: string
   emptyMessage?: string
   required?: boolean
-}
-
-function normalizeVietnamese(str: string): string {
-  return str
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .toLowerCase()
-    .trim()
 }
 
 export function MedicineSearchSelect({
@@ -54,15 +44,14 @@ export function MedicineSearchSelect({
   const filteredItems = useMemo(() => {
     const trimmed = query.trim()
     if (!trimmed) return items
-    const normQuery = normalizeVietnamese(trimmed)
-    return items.filter((item) => {
-      const matchName = normalizeVietnamese(item.name).includes(normQuery)
-      const matchCat = normalizeVietnamese(item.category).includes(normQuery)
-      const matchForm = item.dosage_form
-        ? normalizeVietnamese(item.dosage_form).includes(normQuery)
-        : false
-      return matchName || matchCat || matchForm
-    })
+    const scored: { item: Herb; score: number }[] = []
+    for (const item of items) {
+      const haystack = `${item.name} ${item.category ?? ''} ${item.dosage_form ?? ''}`
+      const score = scoreVietnameseMatch(haystack, trimmed)
+      if (score > 0) scored.push({ item, score })
+    }
+    scored.sort((a, b) => b.score - a.score)
+    return scored.map((s) => s.item)
   }, [items, query])
 
   const handleSelect = (item: Herb) => {

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createPortal } from 'react-dom'
+import QRCode from 'qrcode'
 import {
   Ban,
-  CheckCircle2,
   Download,
   FileCode2,
   FileSpreadsheet,
@@ -74,16 +74,72 @@ interface InvoicesPageProps {
 
 const STATUS_BADGE: Record<string, string> = {
   'Đã phát hành': 'bg-emerald-50 text-emerald-800 ring-emerald-200',
-  Nháp: 'bg-amber-50 text-amber-800 ring-amber-200',
+  'Chờ xuất': 'bg-amber-50 text-amber-800 ring-amber-200',
   'Đã hủy': 'bg-rose-50 text-rose-700 ring-rose-200',
+}
+
+function formatDotAmount(amount: number): string {
+  return new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 }).format(
+    Math.round(amount || 0)
+  )
+}
+
+function formatVietnameseWordsPlain(amount: number): string {
+  return numberToVietnameseWords(amount)
+    .replace(/\s+chẵn\.?$/i, '')
+    .replace(/\.$/, '')
+}
+
+function formatSignedTimestamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const h24 = date.getHours()
+  const period = h24 >= 12 ? 'PM' : 'AM'
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${pad(h12)}:${pad(date.getMinutes())} ${period}`
+}
+
+function InvoiceQrSvg({ value, size = 86 }: { value: string; size?: number }) {
+  const modules = useMemo(() => {
+    try {
+      const qr = QRCode.create(value || 'PK-YHCT-MINH-QUAN', { errorCorrectionLevel: 'M' })
+      const count = qr.modules.size
+      const cells: { x: number; y: number }[] = []
+      for (let y = 0; y < count; y++) {
+        for (let x = 0; x < count; x++) {
+          if (qr.modules.get(x, y)) cells.push({ x, y })
+        }
+      }
+      return { count, cells }
+    } catch {
+      return { count: 21, cells: [] }
+    }
+  }, [value])
+
+  const quiet = 1
+  const viewSize = modules.count + quiet * 2
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox={`0 0 ${viewSize} ${viewSize}`}
+      shapeRendering="crispEdges"
+      className="block bg-white"
+    >
+      <rect width={viewSize} height={viewSize} fill="#ffffff" />
+      {modules.cells.map((c, idx) => (
+        <rect key={idx} x={c.x + quiet} y={c.y + quiet} width={1} height={1} fill="#000000" />
+      ))}
+    </svg>
+  )
 }
 
 function InvoicePrintDocument({
   invoice,
-  logoUrl,
+  sellerEmail,
 }: {
   invoice: InvoiceWithItems
-  logoUrl: string
+  sellerEmail?: string | null
 }) {
   const isVat = invoice.invoice_type === '1C'
   const issued = new Date(invoice.issued_at)
@@ -91,234 +147,419 @@ function InvoicePrintDocument({
   const month = String(issued.getMonth() + 1).padStart(2, '0')
   const year = issued.getFullYear()
   const sortedItems = [...(invoice.invoice_items ?? [])].sort((a, b) => a.line_no - b.line_no)
+  const fillerRowCount = Math.max(0, 5 - sortedItems.length)
+
+  const lookupBaseUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/` : 'https://tracuuhoadon.minvoice.com.vn/'
+  const qrPayload = `${lookupBaseUrl}?tra-cuu=${encodeURIComponent(invoice.lookup_code || invoice.invoice_number)}`
+
+  // Group VAT breakdown summary rows (e.g. KCT, 0%, 5%, 8%, 10%)
+  const vatGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      { rate: string; label: string; rateDisplay: string; subtotal: number; vat: number; total: number }
+    >()
+    for (const item of sortedItems) {
+      const rate = isVat ? item.vat_rate || 'KCT' : 'KCT'
+      const existing = map.get(rate)
+      const amtBefore = Number(item.amount_before_tax) || 0
+      const amtVat = isVat ? Number(item.vat_amount) || 0 : 0
+      const amtTotal = isVat ? Number(item.line_total) || 0 : amtBefore
+      if (existing) {
+        existing.subtotal += amtBefore
+        existing.vat += amtVat
+        existing.total += amtTotal
+      } else {
+        const isKct = rate === 'KCT'
+        map.set(rate, {
+          rate,
+          label: isKct ? 'Tổng tiền KCT GTGT' : `Tổng tiền chịu thuế suất ${rate}%`,
+          rateDisplay: isKct ? '/' : `${rate}%`,
+          subtotal: amtBefore,
+          vat: amtVat,
+          total: amtTotal,
+        })
+      }
+    }
+    if (map.size === 0) {
+      map.set('KCT', {
+        rate: 'KCT',
+        label: 'Tổng tiền KCT GTGT',
+        rateDisplay: '/',
+        subtotal: Number(invoice.subtotal) || 0,
+        vat: Number(invoice.vat_amount) || 0,
+        total: Number(invoice.total_amount) || 0,
+      })
+    }
+    return Array.from(map.values())
+  }, [sortedItems, isVat, invoice.subtotal, invoice.vat_amount, invoice.total_amount])
+
+  const sellerBankDisplay = [invoice.seller_bank_account, invoice.seller_bank_name]
+    .filter(Boolean)
+    .join(' - ')
 
   return (
-    <div className="relative mx-auto max-w-[210mm] rounded-xl border border-stone-300 bg-white p-6 text-stone-900 print:max-w-none print:rounded-none print:border-0 print:p-4">
-      {invoice.status === 'Đã hủy' && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <span className="-rotate-24 rounded-2xl border-4 border-rose-500/40 px-8 py-3 text-5xl font-black tracking-widest text-rose-500/30">
-            ĐÃ HỦY
-          </span>
-        </div>
-      )}
+    <div
+      className="relative mx-auto max-w-[210mm] bg-white p-2.5 text-black print:max-w-none print:p-2"
+      style={{
+        fontFamily: '"Times New Roman", Times, serif',
+        fontSize: '12px',
+        lineHeight: 1.45,
+        backgroundImage:
+          'repeating-linear-gradient(135deg, #e0f2fe 0px, #e0f2fe 4px, #bae6fd 4px, #bae6fd 8px)',
+        border: '2px solid #5aa3c8',
+      }}
+    >
+      {/* Inner crisp white sheet with hairline double frame */}
+      <div className="relative min-h-[268mm] border border-[#5aa3c8] bg-white px-5 py-4 print:min-h-[272mm]">
+        {invoice.status === 'Đã hủy' && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+            <span className="-rotate-24 rounded-2xl border-4 border-rose-500/45 px-8 py-3 text-5xl font-black tracking-widest text-rose-500/35">
+              ĐÃ HỦY
+            </span>
+          </div>
+        )}
 
-      {/* Top Header */}
-      <div className="flex items-start justify-between gap-4 border-b-2 border-emerald-800 pb-4">
-        <div className="flex items-start gap-3">
-          <img
-            src={logoUrl}
-            alt={invoice.seller_name}
-            className="h-14 w-14 shrink-0 rounded-full border border-stone-200 bg-white object-cover p-0.5"
-          />
-          <div className="space-y-0.5 text-xs">
-            <p className="text-sm font-bold uppercase text-emerald-950">{invoice.seller_name}</p>
-            {invoice.seller_tax_code && (
-              <p>
-                Mã số thuế: <strong className="font-mono">{invoice.seller_tax_code}</strong>
+        {/* Top Header */}
+        <div className="grid grid-cols-12 items-start gap-2 pb-2">
+          <div className="col-span-2" />
+          <div className="col-span-7 text-center">
+            <h2 className="text-[17px] font-bold uppercase tracking-wide text-[#007a3d]">
+              {isVat ? 'HÓA ĐƠN GIÁ TRỊ GIA TĂNG' : 'HÓA ĐƠN BÁN HÀNG'}
+            </h2>
+            <p className="text-[13px] font-bold italic text-[#007a3d]">
+              {isVat ? '(VAT INVOICE)' : '(SALES INVOICE)'}
+            </p>
+            <p className="mt-0.5 text-[11.5px]">(Bản thể hiện của hóa đơn điện tử)</p>
+            <p className="text-[11.5px] italic">(Electronic invoice display)</p>
+            <p className="mt-0.5 text-[11.5px]">
+              Ngày <em>(date)</em> {day} tháng <em>(month)</em> {month} năm <em>(year)</em> {year}
+            </p>
+            <p className="mt-0.5 text-[11.5px] font-bold">
+              Mã của cơ quan thuế:{' '}
+              <span>{invoice.cqt_code || (invoice.status === 'Chờ xuất' ? '(Chờ cấp mã)' : '')}</span>
+            </p>
+          </div>
+          <div className="col-span-3 pt-4 text-[11.5px] leading-relaxed">
+            <p>
+              Ký hiệu <em>(Serial No)</em>:{' '}
+              <strong className="font-bold text-black">{invoice.invoice_series}</strong>
+            </p>
+            <p className="mt-0.5 flex items-baseline gap-2">
+              <span>
+                Số <em>(No.)</em>:
+              </span>
+              <strong className="text-[14px] font-bold text-[#dc2626]">
+                {invoice.invoice_number}
+              </strong>
+            </p>
+          </div>
+        </div>
+
+        {/* Seller Info + QR Code */}
+        <div className="flex items-start justify-between gap-3 border-t border-black py-2 text-[11.5px] leading-snug">
+          <div className="min-w-0 flex-1 space-y-1">
+            <p>
+              Đơn vị bán hàng <em>(Seller)</em>:{' '}
+              <strong className="text-[12.5px] uppercase text-[#007a3d]">
+                {invoice.seller_name}
+              </strong>
+            </p>
+            <p>
+              Mã số thuế <em>(Tax code)</em>:{' '}
+              <strong className="tracking-wide">{invoice.seller_tax_code || ''}</strong>
+            </p>
+            <p>
+              Địa chỉ <em>(Address)</em>: {invoice.seller_address || ''}
+            </p>
+            <div className="grid grid-cols-12 gap-2">
+              <p className="col-span-5">
+                Điện thoại <em>(Tel)</em>: {invoice.seller_phone || ''}
               </p>
-            )}
-            {invoice.seller_address && <p>Địa chỉ: {invoice.seller_address}</p>}
-            {invoice.seller_phone && <p>Điện thoại: {invoice.seller_phone}</p>}
-            {invoice.seller_bank_account && (
-              <p>
-                STK: {invoice.seller_bank_account}
-                {invoice.seller_bank_name ? ` — ${invoice.seller_bank_name}` : ''}
-              </p>
+              <p className="col-span-7">Email: {sellerEmail || ''}</p>
+            </div>
+            <p>
+              Số tài khoản <em>(A/C No)</em>: {sellerBankDisplay}
+            </p>
+          </div>
+          <div className="shrink-0 pt-0.5">
+            <InvoiceQrSvg value={qrPayload} size={86} />
+          </div>
+        </div>
+
+        {/* Buyer Info */}
+        <div className="space-y-1 border-t border-black py-2 text-[11.5px] leading-snug">
+          <p>
+            Họ tên người mua hàng <em>(Buyer&apos;s fullname)</em>:{' '}
+            <span className="uppercase">{invoice.buyer_name}</span>
+          </p>
+          <p>
+            Tên đơn vị <em>(Company&apos;s name)</em>: {invoice.buyer_company || ''}
+          </p>
+          <p>
+            Địa chỉ <em>(Address)</em>: {invoice.buyer_address || ''}
+          </p>
+          <p>
+            Mã số thuế <em>(Tax code)</em>: {invoice.buyer_tax_code || ''}
+          </p>
+          <p>
+            Hình thức thanh toán <em>(Payment method)</em>: {invoice.payment_method}
+          </p>
+          <p>
+            Căn cước công dân <em>(Identity card)</em>: {invoice.buyer_cccd || ''}
+          </p>
+        </div>
+
+        {/* Main Items Table */}
+        <table className="mt-1 w-full border-collapse border border-black text-[11px]">
+          <thead>
+            <tr className="border-b border-black text-center align-middle leading-tight">
+              <th className="w-[5%] border-r border-black px-1 py-2 font-bold">
+                STT
+                <br />
+                <span className="font-normal italic">(No.)</span>
+              </th>
+              <th className="w-[27%] border-r border-black px-1.5 py-2 font-bold">
+                Tên hàng hóa, dịch vụ
+                <br />
+                <span className="font-normal italic">(Description)</span>
+              </th>
+              <th className="w-[7%] border-r border-black px-1 py-2 font-bold">
+                ĐVT
+                <br />
+                <span className="font-normal italic">(Unit)</span>
+              </th>
+              <th className="w-[9%] border-r border-black px-1 py-2 font-bold">
+                Số lượng
+                <br />
+                <span className="font-normal italic">(Quantity)</span>
+              </th>
+              <th className="w-[10%] border-r border-black px-1 py-2 font-bold">
+                Đơn giá
+                <br />
+                <span className="font-normal italic">(Unit price)</span>
+              </th>
+              <th className="w-[12%] border-r border-black px-1 py-2 font-bold">
+                Thành tiền
+                <br />
+                chưa thuế
+                <br />
+                <span className="font-normal italic">(Amount before VAT)</span>
+              </th>
+              <th className="w-[7%] border-r border-black px-1 py-2 font-bold">
+                Thuế
+                <br />
+                suất
+                <br />
+                <span className="font-normal italic">(VAT rate)</span>
+              </th>
+              <th className="w-[11%] border-r border-black px-1 py-2 font-bold">
+                Tiền thuế
+                <br />
+                <span className="font-normal italic">(VAT amount)</span>
+              </th>
+              <th className="w-[12%] px-1 py-2 font-bold">
+                Thành tiền
+                <br />
+                sau thuế
+                <br />
+                <span className="font-normal italic">(Total amount)</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {sortedItems.map((item, idx) => {
+              const rateDisplay = !isVat || item.vat_rate === 'KCT' ? 'KCT' : `${item.vat_rate}%`
+              const vatAmt = isVat ? Number(item.vat_amount) || 0 : 0
+              const afterTax = isVat
+                ? Number(item.line_total) || 0
+                : Number(item.amount_before_tax) || 0
+              return (
+                <tr key={item.id ?? idx} className="border-b border-dotted border-stone-500">
+                  <td className="border-r border-black px-1 py-1.5 text-center align-top">
+                    {idx + 1}
+                  </td>
+                  <td className="border-r border-black px-1.5 py-1.5 align-top">
+                    {item.item_name}
+                  </td>
+                  <td className="border-r border-black px-1 py-1.5 text-center align-top">
+                    {item.unit}
+                  </td>
+                  <td className="border-r border-black px-1 py-1.5 text-right align-top">
+                    {item.quantity}
+                  </td>
+                  <td className="border-r border-black px-1 py-1.5 text-right align-top">
+                    {formatDotAmount(item.unit_price)}
+                  </td>
+                  <td className="border-r border-black px-1 py-1.5 text-right align-top">
+                    {formatDotAmount(item.amount_before_tax)}
+                  </td>
+                  <td className="border-r border-black px-1 py-1.5 text-center align-top">
+                    {rateDisplay}
+                  </td>
+                  <td className="border-r border-black px-1 py-1.5 text-right align-top">
+                    {formatDotAmount(vatAmt)}
+                  </td>
+                  <td className="px-1 py-1.5 text-right align-top">{formatDotAmount(afterTax)}</td>
+                </tr>
+              )
+            })}
+            {Array.from({ length: fillerRowCount }).map((_, idx) => (
+              <tr
+                key={`filler-${idx}`}
+                className={
+                  idx < fillerRowCount - 1 ? 'border-b border-dotted border-stone-500' : ''
+                }
+              >
+                <td className="h-6 border-r border-black px-1">&nbsp;</td>
+                <td className="border-r border-black px-1.5">&nbsp;</td>
+                <td className="border-r border-black px-1">&nbsp;</td>
+                <td className="border-r border-black px-1">&nbsp;</td>
+                <td className="border-r border-black px-1">&nbsp;</td>
+                <td className="border-r border-black px-1">&nbsp;</td>
+                <td className="border-r border-black px-1">&nbsp;</td>
+                <td className="border-r border-black px-1">&nbsp;</td>
+                <td className="px-1">&nbsp;</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        {/* Attached VAT Summary Sub-Table */}
+        <table className="w-full border-collapse border-x border-b border-t-2 border-black text-[11px]">
+          <thead>
+            <tr className="border-b border-black text-center align-middle leading-tight">
+              <th className="w-[37%] border-r border-black px-2 py-2 font-bold">
+                Tổng hợp
+                <br />
+                <span className="font-normal italic">(Summary)</span>
+              </th>
+              <th className="w-[10%] border-r border-black px-1 py-2 font-bold">
+                Thuế suất
+                <br />
+                <span className="font-normal italic">(VAT rate)</span>
+              </th>
+              <th className="w-[18%] border-r border-black px-1.5 py-2 font-bold">
+                Tổng tiền chưa thuế
+                <br />
+                <span className="font-normal italic">(Amount before VAT)</span>
+              </th>
+              <th className="w-[15%] border-r border-black px-1.5 py-2 font-bold">
+                Tổng tiền thuế
+                <br />
+                <span className="font-normal italic">(VAT amount)</span>
+              </th>
+              <th className="w-[20%] px-1.5 py-2 font-bold">
+                Giá trị thanh toán
+                <br />
+                <span className="font-normal italic">(Total amount)</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {vatGroups.map((g) => (
+              <tr key={g.rate} className="border-b border-black">
+                <td className="border-r border-black px-2 py-1">
+                  {g.label} <em>(Total amount)</em> :
+                </td>
+                <td className="border-r border-black px-1 py-1 text-center">{g.rateDisplay}</td>
+                <td className="border-r border-black px-1.5 py-1 text-right">
+                  {formatDotAmount(g.subtotal)}
+                </td>
+                <td className="border-r border-black px-1.5 py-1 text-right">
+                  {formatDotAmount(g.vat)}
+                </td>
+                <td className="px-1.5 py-1 text-right">{formatDotAmount(g.total)}</td>
+              </tr>
+            ))}
+            <tr className="border-b border-black font-bold">
+              <td className="border-r border-black px-2 py-1">
+                Tổng cộng tiền thanh toán <em className="font-normal">(Total payment)</em>:
+              </td>
+              <td className="border-r border-black px-1 py-1 text-center" />
+              <td className="border-r border-black px-1.5 py-1 text-right">
+                {formatDotAmount(invoice.subtotal)}
+              </td>
+              <td className="border-r border-black px-1.5 py-1 text-right">
+                {formatDotAmount(invoice.vat_amount)}
+              </td>
+              <td className="px-1.5 py-1 text-right">{formatDotAmount(invoice.total_amount)}</td>
+            </tr>
+            <tr>
+              <td colSpan={5} className="px-2 py-1.5 font-bold">
+                Tổng số tiền viết bằng chữ : &nbsp;
+                <span>{formatVietnameseWordsPlain(invoice.total_amount)}</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        {invoice.status === 'Đã hủy' && invoice.cancel_reason && (
+          <p className="mt-2 text-[11px] font-bold text-rose-700">
+            Lý do hủy hóa đơn: {invoice.cancel_reason}
+          </p>
+        )}
+
+        {/* Signatures */}
+        <div className="mt-5 grid grid-cols-2 gap-6 text-center text-[11.5px]">
+          <div>
+            <p>
+              <strong>Người mua hàng</strong> <em>(Buyer)</em>
+            </p>
+            <p className="italic">(Ký, ghi rõ họ tên)</p>
+            <p className="italic">(Sign, Fullname)</p>
+          </div>
+          <div className="flex flex-col items-center">
+            <p>
+              <strong>Người bán hàng</strong> <em>(Seller)</em>
+            </p>
+            <p className="italic">(Ký, ghi rõ họ tên)</p>
+            <p className="italic">(Sign, Fullname)</p>
+
+            {invoice.status === 'Đã phát hành' ? (
+              <div className="relative mt-2 w-full max-w-[295px] overflow-hidden border-[1.5px] border-[#22c55e] bg-[#f7fef9] px-2.5 py-1.5 text-left text-[10.5px] leading-snug text-[#16a34a]">
+                <svg
+                  viewBox="0 0 64 64"
+                  className="pointer-events-none absolute right-2 top-1/2 h-11 w-11 -translate-y-1/2 text-[#16a34a]/80"
+                  fill="none"
+                >
+                  <path
+                    d="M12 34 L26 48 L54 16"
+                    stroke="currentColor"
+                    strokeWidth="7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                <p className="relative z-10 font-semibold">Signature valid</p>
+                <p className="relative z-10 mt-0.5 font-semibold uppercase">
+                  Được ký bởi: {invoice.seller_name}
+                </p>
+                <p className="relative z-10 mt-0.5 font-semibold">
+                  Ngày ký: {formatSignedTimestamp(issued)}
+                </p>
+              </div>
+            ) : (
+              <div className="mt-3 w-full max-w-[260px] rounded border border-dashed border-amber-400 bg-amber-50/50 px-3 py-2 text-[11px] italic text-amber-800">
+                Hóa đơn đang ở trạng thái <strong>{invoice.status}</strong> — chưa ký số
+              </div>
             )}
           </div>
         </div>
 
-        <div className="shrink-0 text-right text-xs">
+        {/* Footer */}
+        <div className="mt-10 text-center text-[10px] leading-relaxed text-black">
           <p>
-            Mẫu số: <strong>{isVat ? '1' : '2'}</strong>
+            Tra cứu hóa đơn tại website: {lookupBaseUrl} - Mã tra cứu:{' '}
+            <strong className="font-normal">{invoice.lookup_code}</strong>
           </p>
-          <p>
-            Ký hiệu: <strong className="font-mono">{invoice.invoice_series}</strong>
+          <p className="italic">
+            (Khởi tạo từ Hệ thống Hóa đơn điện tử - {invoice.seller_name}
+            {invoice.seller_tax_code ? ` - MST: ${invoice.seller_tax_code}` : ''}
+            {invoice.seller_phone ? ` - Hotline: ${invoice.seller_phone}` : ''})
           </p>
-          <p>
-            Số:{' '}
-            <strong className="font-mono text-base text-rose-700">{invoice.invoice_number}</strong>
-          </p>
-          <p className="mt-1 text-[11px] text-stone-500">
-            Mã tra cứu: <span className="font-mono font-semibold">{invoice.lookup_code}</span>
-          </p>
-          {invoice.cqt_code && (
-            <p className="text-[11px] text-stone-500">
-              Mã CQT: <span className="font-mono font-semibold">{invoice.cqt_code}</span>
-            </p>
-          )}
         </div>
       </div>
-
-      {/* Title */}
-      <div className="my-4 text-center">
-        <h2 className="text-lg font-extrabold uppercase tracking-wide text-emerald-950">
-          {isVat ? 'HÓA ĐƠN GIÁ TRỊ GIA TĂNG' : 'HÓA ĐƠN BÁN HÀNG'}
-        </h2>
-        <p className="text-xs italic text-stone-500">
-          (Bản thể hiện của hóa đơn điện tử theo Nghị định 123/2020/NĐ-CP)
-        </p>
-        <p className="mt-1 text-xs font-medium text-stone-700">
-          Ngày {day} tháng {month} năm {year}
-        </p>
-      </div>
-
-      {/* Buyer Info */}
-      <div className="mb-4 space-y-1 rounded-lg border border-stone-200 bg-stone-50/60 px-4 py-3 text-xs">
-        <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
-          <p>
-            Họ tên người mua hàng: <strong className="uppercase">{invoice.buyer_name}</strong>
-          </p>
-          {invoice.buyer_cccd && (
-            <p>
-              Số CCCD: <strong className="font-mono">{invoice.buyer_cccd}</strong>
-            </p>
-          )}
-        </div>
-        {invoice.buyer_company && (
-          <p>
-            Tên đơn vị: <strong>{invoice.buyer_company}</strong>
-          </p>
-        )}
-        <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
-          {invoice.buyer_tax_code && (
-            <p>
-              Mã số thuế: <strong className="font-mono">{invoice.buyer_tax_code}</strong>
-            </p>
-          )}
-          <p>
-            Hình thức thanh toán: <strong>{invoice.payment_method}</strong>
-          </p>
-        </div>
-        {invoice.buyer_address && <p>Địa chỉ: {invoice.buyer_address}</p>}
-        {(invoice.buyer_phone || invoice.buyer_email) && (
-          <p>
-            {invoice.buyer_phone ? `Điện thoại: ${invoice.buyer_phone}` : ''}
-            {invoice.buyer_phone && invoice.buyer_email ? ' • ' : ''}
-            {invoice.buyer_email ? `Email nhận HĐ: ${invoice.buyer_email}` : ''}
-          </p>
-        )}
-      </div>
-
-      {/* Line Items Table */}
-      <table className="w-full border-collapse border border-stone-300 text-xs">
-        <thead>
-          <tr className="bg-stone-100 text-stone-800">
-            <th className="border border-stone-300 px-2 py-2 text-center">STT</th>
-            <th className="border border-stone-300 px-2.5 py-2 text-left">
-              Tên hàng hóa, dịch vụ
-            </th>
-            <th className="border border-stone-300 px-2 py-2 text-center">ĐVT</th>
-            <th className="border border-stone-300 px-2 py-2 text-right">SL</th>
-            <th className="border border-stone-300 px-2 py-2 text-right">Đơn giá</th>
-            {isVat && <th className="border border-stone-300 px-2 py-2 text-center">Thuế suất</th>}
-            {isVat && <th className="border border-stone-300 px-2 py-2 text-right">Tiền thuế</th>}
-            <th className="border border-stone-300 px-2.5 py-2 text-right">Thành tiền</th>
-          </tr>
-        </thead>
-        <tbody>
-          {sortedItems.map((item, idx) => (
-            <tr key={item.id ?? idx}>
-              <td className="border border-stone-300 px-2 py-1.5 text-center">{idx + 1}</td>
-              <td className="border border-stone-300 px-2.5 py-1.5">
-                {item.item_code && (
-                  <span className="mr-1 font-mono text-[11px] text-stone-500">
-                    [{item.item_code}]
-                  </span>
-                )}
-                <span className="font-medium">{item.item_name}</span>
-              </td>
-              <td className="border border-stone-300 px-2 py-1.5 text-center">{item.unit}</td>
-              <td className="border border-stone-300 px-2 py-1.5 text-right">{item.quantity}</td>
-              <td className="border border-stone-300 px-2 py-1.5 text-right">
-                {formatCurrency(item.unit_price)}
-              </td>
-              {isVat && (
-                <td className="border border-stone-300 px-2 py-1.5 text-center">
-                  {item.vat_rate === 'KCT' ? 'KCT' : `${item.vat_rate}%`}
-                </td>
-              )}
-              {isVat && (
-                <td className="border border-stone-300 px-2 py-1.5 text-right">
-                  {formatCurrency(item.vat_amount)}
-                </td>
-              )}
-              <td className="border border-stone-300 px-2.5 py-1.5 text-right font-semibold">
-                {formatCurrency(isVat ? item.line_total : item.amount_before_tax)}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-
-      {/* Totals */}
-      <div className="mt-3 space-y-1 text-right text-xs">
-        {isVat && (
-          <>
-            <p>
-              Cộng tiền hàng (chưa có thuế GTGT):{' '}
-              <strong className="inline-block min-w-28">{formatCurrency(invoice.subtotal)}</strong>
-            </p>
-            <p>
-              Tiền thuế GTGT:{' '}
-              <strong className="inline-block min-w-28">{formatCurrency(invoice.vat_amount)}</strong>
-            </p>
-          </>
-        )}
-        <p className="text-sm font-bold text-emerald-950">
-          Tổng cộng tiền thanh toán:{' '}
-          <span className="inline-block min-w-28 text-base">
-            {formatCurrency(invoice.total_amount)}
-          </span>
-        </p>
-        <p className="pt-1 text-left text-xs italic text-stone-700">
-          Số tiền viết bằng chữ:{' '}
-          <strong className="not-italic">{numberToVietnameseWords(invoice.total_amount)}</strong>
-        </p>
-        {invoice.notes && (
-          <p className="text-left text-xs text-stone-600">Ghi chú: {invoice.notes}</p>
-        )}
-        {invoice.status === 'Đã hủy' && invoice.cancel_reason && (
-          <p className="text-left text-xs font-semibold text-rose-700">
-            Lý do hủy hóa đơn: {invoice.cancel_reason}
-          </p>
-        )}
-      </div>
-
-      {/* Signatures */}
-      <div className="mt-6 grid grid-cols-2 gap-6 text-center text-xs">
-        <div>
-          <p className="font-bold uppercase">Người mua hàng</p>
-          <p className="text-[11px] italic text-stone-500">(Ký, ghi rõ họ tên)</p>
-          <div className="h-16" />
-          <p className="font-medium">{invoice.buyer_name}</p>
-        </div>
-        <div>
-          <p className="font-bold uppercase">Người bán hàng</p>
-          <p className="text-[11px] italic text-stone-500">(Ký điện tử, đóng dấu)</p>
-          {invoice.status === 'Đã phát hành' ? (
-            <div className="mx-auto mt-2 max-w-[230px] rounded-lg border border-emerald-600/60 bg-emerald-50/70 px-3 py-2 text-left text-[11px] text-emerald-900">
-              <p className="flex items-center gap-1 font-bold text-emerald-800">
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                Signature Valid
-              </p>
-              <p className="mt-0.5 leading-tight">
-                Ký bởi: <strong>{invoice.seller_name}</strong>
-              </p>
-              <p className="text-[10px] text-emerald-700">
-                Ngày ký: {day}/{month}/{year}
-              </p>
-            </div>
-          ) : (
-            <div className="h-16" />
-          )}
-        </div>
-      </div>
-
-      <p className="mt-5 border-t border-stone-200 pt-2 text-center text-[10px] text-stone-400">
-        Hóa đơn điện tử khởi tạo từ Hệ thống Quản lý {invoice.seller_name} • Mã tra cứu:{' '}
-        {invoice.lookup_code}
-      </p>
     </div>
   )
 }
@@ -585,37 +826,6 @@ export function InvoicesPage({
     }))
   }
 
-  const openCreateBlank = () => {
-    const defType: '2C' | '1C' = settings?.invoice_type === '1C' ? '1C' : '2C'
-    const defVat = settings?.default_vat_rate || 'KCT'
-    setSelectedRecordId('')
-    setInvoiceType(defType)
-    setInvoiceSeries(settings?.invoice_series || (defType === '1C' ? '1C26TMQ' : '2C26TMQ'))
-    setPaymentMethod('Tiền mặt')
-    setBuyerForm({
-      patient_id: null,
-      buyer_name: '',
-      buyer_company: '',
-      buyer_tax_code: '',
-      buyer_cccd: '',
-      buyer_address: '',
-      buyer_phone: '',
-      buyer_email: '',
-      notes: '',
-    })
-    setLines([
-      {
-        item_code: 'K0003',
-        item_name: 'Khám bệnh Y học cổ truyền',
-        unit: 'Lần',
-        quantity: '1',
-        unit_price: '50000',
-        vat_rate: defVat,
-      },
-    ])
-    setCreateOpen(true)
-  }
-
   // Auto-open when arriving from MedicalRecordsPage "Xuất HĐĐT"
   useEffect(() => {
     if (!prefillMedicalRecordId || loading) return
@@ -723,7 +933,7 @@ export function InvoicesPage({
 
     setSaving(true)
     try {
-      let invoiceNumber = `NHAP-${Date.now().toString().slice(-5)}`
+      let invoiceNumber = `CX-${Date.now().toString().slice(-6)}`
       let seriesToUse = invoiceSeries.trim().toUpperCase() || (invoiceType === '1C' ? '1C26TMQ' : '2C26TMQ')
 
       if (!asDraft) {
@@ -752,7 +962,7 @@ export function InvoicesPage({
           invoice_type: invoiceType,
           invoice_series: seriesToUse,
           invoice_number: invoiceNumber,
-          status: asDraft ? 'Nháp' : 'Đã phát hành',
+          status: asDraft ? 'Chờ xuất' : 'Đã phát hành',
           lookup_code: generateLookupCode(),
           provider,
           provider_sync_status: syncStatus,
@@ -811,7 +1021,7 @@ export function InvoicesPage({
       setPreviewInvoice(fullCreated)
       onNotify(
         asDraft
-          ? 'Đã lưu hóa đơn nháp thành công.'
+          ? 'Đã lưu hóa đơn ở trạng thái Chờ xuất thành công.'
           : `Đã phát hành Hóa đơn điện tử số ${invoiceNumber} (${seriesToUse}) thành công!`
       )
       await loadAll()
@@ -885,17 +1095,17 @@ export function InvoicesPage({
       onNotify('Chỉ tài khoản Quản lý mới có quyền xóa hóa đơn.', 'error')
       return
     }
-    if (inv.status !== 'Nháp') {
+    if (inv.status !== 'Chờ xuất') {
       onNotify('Hóa đơn đã phát hành không thể xóa, chỉ có thể Hủy để lưu vết kế toán.', 'error')
       return
     }
-    if (!window.confirm(`Xóa hóa đơn nháp "${inv.invoice_number}"?`)) return
+    if (!window.confirm(`Xóa hóa đơn chờ xuất "${inv.invoice_number}"?`)) return
     const { error } = await supabase.from('invoices').delete().eq('id', inv.id)
     if (error) {
-      onNotify('Không thể xóa hóa đơn nháp.', 'error')
+      onNotify('Không thể xóa hóa đơn.', 'error')
       return
     }
-    onNotify('Đã xóa hóa đơn nháp.')
+    onNotify('Đã xóa hóa đơn.')
     await loadAll()
   }
 
@@ -916,9 +1126,9 @@ export function InvoicesPage({
   })
 
   const issuedInvoices = invoices.filter((i) => i.status === 'Đã phát hành')
+  const pendingInvoicesCount = invoices.filter((i) => i.status === 'Chờ xuất').length
   const totalIssuedAmount = issuedInvoices.reduce((sum, i) => sum + Number(i.total_amount || 0), 0)
   const cancelledCount = invoices.filter((i) => i.status === 'Đã hủy').length
-  const logoUrl = clinic?.logo_url || '/logo-minh-quan.jpg'
 
   return (
     <div className="space-y-5">
@@ -928,7 +1138,11 @@ export function InvoicesPage({
           <p className="text-xs font-medium text-stone-500">Tổng hóa đơn</p>
           <p className="mt-1 text-2xl font-bold text-stone-900">{invoices.length}</p>
           <p className="mt-0.5 text-[11px] text-stone-400">
-            Ký hiệu: {settings?.invoice_series || '2C26TMQ'}
+            {pendingInvoicesCount > 0 ? (
+              <span className="font-semibold text-sky-700">{pendingInvoicesCount} chờ xuất</span>
+            ) : (
+              `Ký hiệu: ${settings?.invoice_series || '2C26TMQ'}`
+            )}
           </p>
         </div>
         <div className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-stone-200/80">
@@ -1002,8 +1216,8 @@ export function InvoicesPage({
             className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-700 outline-none focus:border-emerald-600"
           >
             <option value="Tất cả">Tất cả trạng thái</option>
+            <option value="Chờ xuất">Chờ xuất</option>
             <option value="Đã phát hành">Đã phát hành</option>
-            <option value="Nháp">Nháp</option>
             <option value="Đã hủy">Đã hủy</option>
           </select>
 
@@ -1026,15 +1240,6 @@ export function InvoicesPage({
             <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
             Xuất Excel
           </button>
-
-          <button
-            type="button"
-            onClick={openCreateBlank}
-            className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
-          >
-            <Plus className="h-4 w-4" />
-            Lập hóa đơn mới
-          </button>
         </div>
       </div>
 
@@ -1051,8 +1256,8 @@ export function InvoicesPage({
             <Receipt className="mb-3 h-10 w-10 text-stone-300" />
             <p className="text-sm font-semibold text-stone-800">Chưa có hóa đơn điện tử nào</p>
             <p className="mt-1 text-xs text-stone-500">
-              Nhấn &quot;Lập hóa đơn mới&quot; hoặc chọn &quot;Xuất HĐĐT&quot; trực tiếp từ phiếu
-              chỉ định.
+              Hóa đơn điện tử ở trạng thái Chờ xuất sẽ tự động được tạo khi nhấn &quot;Thu phí&quot;
+              trong trang Phòng khám.
             </p>
           </div>
         ) : (
@@ -1123,7 +1328,7 @@ export function InvoicesPage({
                       <td className="whitespace-nowrap px-4 py-3.5 text-center">
                         <span
                           className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${
-                            STATUS_BADGE[inv.status] || STATUS_BADGE['Nháp']
+                            STATUS_BADGE[inv.status] || STATUS_BADGE['Chờ xuất']
                           }`}
                         >
                           {inv.status}
@@ -1131,7 +1336,7 @@ export function InvoicesPage({
                       </td>
                       <td className="whitespace-nowrap px-5 py-3.5">
                         <div className="flex items-center justify-end gap-1">
-                          {inv.status === 'Nháp' && (
+                          {inv.status === 'Chờ xuất' && (
                             <button
                               type="button"
                               onClick={() => void handlePublishDraft(inv)}
@@ -1168,11 +1373,11 @@ export function InvoicesPage({
                               <Ban className="h-4 w-4" />
                             </button>
                           )}
-                          {isManager && inv.status === 'Nháp' && (
+                          {isManager && inv.status === 'Chờ xuất' && (
                             <button
                               type="button"
                               onClick={() => void handleDeleteDraft(inv)}
-                              title="Xóa nháp"
+                              title="Xóa hóa đơn chờ xuất"
                               className="rounded-lg p-1.5 text-stone-500 hover:bg-rose-50 hover:text-rose-600"
                             >
                               <Trash2 className="h-4 w-4" />
@@ -1202,7 +1407,7 @@ export function InvoicesPage({
                     </div>
                     <span
                       className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${
-                        STATUS_BADGE[inv.status] || STATUS_BADGE['Nháp']
+                        STATUS_BADGE[inv.status] || STATUS_BADGE['Chờ xuất']
                       }`}
                     >
                       {inv.status}
@@ -1218,6 +1423,16 @@ export function InvoicesPage({
                       {formatCurrency(inv.total_amount)}
                     </p>
                     <div className="flex items-center gap-1.5">
+                      {inv.status === 'Chờ xuất' && (
+                        <button
+                          type="button"
+                          onClick={() => void handlePublishDraft(inv)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          Phát hành
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setPreviewInvoice(inv)}
@@ -1592,7 +1807,7 @@ export function InvoicesPage({
               onClick={(e) => void handleCreateInvoice(e, true)}
               className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
             >
-              Lưu nháp
+              Lưu chờ xuất
             </button>
             <button
               type="submit"
@@ -1626,6 +1841,19 @@ export function InvoicesPage({
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-stone-50 px-4 py-2.5">
               <div className="flex flex-wrap items-center gap-2">
+                {previewInvoice.status === 'Chờ xuất' && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await handlePublishDraft(previewInvoice)
+                      setPreviewInvoice(null)
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-800"
+                  >
+                    <Send className="h-4 w-4" />
+                    Phát hành HĐĐT
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setPrintInvoice(previewInvoice)}
@@ -1657,7 +1885,10 @@ export function InvoicesPage({
               )}
             </div>
 
-            <InvoicePrintDocument invoice={previewInvoice} logoUrl={logoUrl} />
+            <InvoicePrintDocument
+              invoice={previewInvoice}
+              sellerEmail={settings?.seller_email}
+            />
           </div>
         )}
       </Modal>
@@ -1666,7 +1897,10 @@ export function InvoicesPage({
       {printInvoice &&
         createPortal(
           <div className="print-prescription-portal print-a4-sheet">
-            <InvoicePrintDocument invoice={printInvoice} logoUrl={logoUrl} />
+            <InvoicePrintDocument
+              invoice={printInvoice}
+              sellerEmail={settings?.seller_email}
+            />
           </div>,
           document.body
         )}

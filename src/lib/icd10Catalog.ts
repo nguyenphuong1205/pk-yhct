@@ -120,12 +120,16 @@ export function normalizeVietnameseSearch(text: string): string {
 let cachedIcd10: Icd10CatalogBundle | null = null
 let pendingIcd10: Promise<Icd10CatalogBundle> | null = null
 
-export async function loadIcd10Catalog(): Promise<Icd10CatalogBundle> {
-  if (cachedIcd10) return cachedIcd10
-  if (pendingIcd10) return pendingIcd10
+export async function loadIcd10Catalog(options?: {
+  forceRefresh?: boolean
+}): Promise<Icd10CatalogBundle> {
+  const forceRefresh = options?.forceRefresh === true
+  if (!forceRefresh && cachedIcd10) return cachedIcd10
+  if (!forceRefresh && pendingIcd10) return pendingIcd10
 
-  pendingIcd10 = (async () => {
-    const res = await fetch('/icd10-tt06-2026.json')
+  const request = (async () => {
+    const url = forceRefresh ? `/icd10-tt06-2026.json?t=${Date.now()}` : '/icd10-tt06-2026.json'
+    const res = await fetch(url, forceRefresh ? { cache: 'no-store' } : undefined)
     if (!res.ok) {
       throw new Error(`Không thể tải tệp danh mục ICD-10 (HTTP ${res.status}).`)
     }
@@ -198,10 +202,11 @@ export async function loadIcd10Catalog(): Promise<Icd10CatalogBundle> {
     return bundle
   })()
 
+  pendingIcd10 = request
   try {
-    return await pendingIcd10
+    return await request
   } catch (err) {
-    pendingIcd10 = null
+    if (pendingIcd10 === request) pendingIcd10 = null
     throw err
   }
 }
@@ -209,12 +214,16 @@ export async function loadIcd10Catalog(): Promise<Icd10CatalogBundle> {
 let cachedYhct: IcdYhctCatalogBundle | null = null
 let pendingYhct: Promise<IcdYhctCatalogBundle> | null = null
 
-export async function loadIcdYhctCatalog(): Promise<IcdYhctCatalogBundle> {
-  if (cachedYhct) return cachedYhct
-  if (pendingYhct) return pendingYhct
+export async function loadIcdYhctCatalog(options?: {
+  forceRefresh?: boolean
+}): Promise<IcdYhctCatalogBundle> {
+  const forceRefresh = options?.forceRefresh === true
+  if (!forceRefresh && cachedYhct) return cachedYhct
+  if (!forceRefresh && pendingYhct) return pendingYhct
 
-  pendingYhct = (async () => {
-    const res = await fetch('/icdyhct-byt.json')
+  const request = (async () => {
+    const url = forceRefresh ? `/icdyhct-byt.json?t=${Date.now()}` : '/icdyhct-byt.json'
+    const res = await fetch(url, forceRefresh ? { cache: 'no-store' } : undefined)
     if (!res.ok) {
       throw new Error(`Không thể tải tệp danh mục ICDYHCT (HTTP ${res.status}).`)
     }
@@ -227,8 +236,9 @@ export async function loadIcdYhctCatalog(): Promise<IcdYhctCatalogBundle> {
       const diseaseGroup = r[3] || ''
       const groupCode = r[4] || ''
       const groupName = r[5] || ''
-      const description = r[6] || 'QĐ 2552/QĐ-BYT'
+      const description = r[6] || 'QĐ 7603/QĐ-BYT & QĐ 1978/QĐ-BYT'
       const guidance = r[7] || ''
+      const chapterMatch = diseaseGroup.match(/^([IVX]+)\.\s/)
 
       return {
         catalog_type: 'ICDYHCT',
@@ -241,7 +251,7 @@ export async function loadIcdYhctCatalog(): Promise<IcdYhctCatalogBundle> {
         group_code: groupCode,
         group_name: groupName,
         description,
-        chapter_code: '',
+        chapter_code: chapterMatch ? chapterMatch[1] : '',
         section_id: groupCode,
         type_code: '',
         is_disease: true,
@@ -277,11 +287,390 @@ export async function loadIcdYhctCatalog(): Promise<IcdYhctCatalogBundle> {
     return bundle
   })()
 
+  pendingYhct = request
   try {
-    return await pendingYhct
+    return await request
   } catch (err) {
-    pendingYhct = null
+    if (pendingYhct === request) pendingYhct = null
     throw err
+  }
+}
+
+interface FhirProperty {
+  code: string
+  valueString?: string
+  valueBoolean?: boolean
+  valueCode?: string
+}
+
+interface FhirConcept {
+  code: string
+  display?: string
+  definition?: string
+  designation?: Array<{ language?: string; value?: string }>
+  property?: FhirProperty[]
+}
+
+interface FhirCodeSystem {
+  version?: string
+  date?: string
+  count?: number
+  concept?: FhirConcept[]
+}
+
+interface FhirConceptMap {
+  version?: string
+  group?: Array<{
+    element?: Array<{
+      code: string
+      target?: Array<{ code?: string; display?: string }>
+    }>
+  }>
+}
+
+const HL7_VN_BASE = 'https://fhir.hl7.org.vn/core'
+
+function getFhirProp(concept: FhirConcept, code: string): string | boolean | undefined {
+  const p = concept.property?.find((x) => x.code === code)
+  if (!p) return undefined
+  return p.valueString ?? p.valueBoolean ?? p.valueCode
+}
+
+function buildYhctCatalogItem(tuple: RawYhctTuple): CatalogDiseaseItem {
+  const code = tuple[0]
+  const nameVi = tuple[1]
+  const nameEn = tuple[2] || ''
+  const diseaseGroup = tuple[3] || ''
+  const groupCode = tuple[4] || ''
+  const groupName = tuple[5] || ''
+  const description = tuple[6] || 'QĐ 7603/QĐ-BYT & QĐ 1978/QĐ-BYT'
+  const guidance = tuple[7] || ''
+  const chapterMatch = diseaseGroup.match(/^([IVX]+)\.\s/)
+
+  return {
+    catalog_type: 'ICDYHCT',
+    icd_code: code,
+    name_vi: nameVi,
+    name_en: nameEn,
+    yhct_name: nameVi,
+    disease_group: diseaseGroup,
+    is_chronic: false,
+    group_code: groupCode,
+    group_name: groupName,
+    description,
+    chapter_code: chapterMatch ? chapterMatch[1] : '',
+    section_id: groupCode,
+    type_code: '',
+    is_disease: true,
+    is_leaf: true,
+    is_active: true,
+    not_primary_diagnosis: false,
+    discouraged_primary: false,
+    superseded: false,
+    mortality_only: false,
+    sex_restriction: null,
+    dagger_asterisk: null,
+    coding_guidance: guidance,
+    replaced_by: '',
+    is_favorite: false,
+    is_custom: false,
+    source_standard: description,
+    notes: null,
+    db_id: null,
+    search_key: normalizeVietnameseSearch(
+      `${code} ${nameVi} ${nameEn} ${diseaseGroup} ${groupCode} ${groupName}`
+    ),
+  }
+}
+
+/**
+ * Tải trực tiếp danh mục ICDYHCT mới nhất từ cổng chuẩn HL7 FHIR Việt Nam
+ * (QĐ 7603/QĐ-BYT, QĐ 1978/QĐ-BYT, QĐ 2552/QĐ-BYT, QĐ 2738/QĐ-BYT).
+ * Tự động dự phòng sang tệp cục bộ (cache-busting) nếu mất kết nối nguồn ngoài.
+ */
+export async function fetchLatestIcdYhctCatalog(
+  icd10Bundle?: Icd10CatalogBundle | null
+): Promise<{
+  bundle: IcdYhctCatalogBundle
+  fromUpstream: boolean
+  upstreamVersion: string
+}> {
+  try {
+    const bust = `t=${Date.now()}`
+    const [catRes, cmapRes, synRes] = await Promise.all([
+      fetch(`${HL7_VN_BASE}/CodeSystem-vn-yhct-disease-catalog-cs.json?${bust}`, {
+        cache: 'no-store',
+      }),
+      fetch(`${HL7_VN_BASE}/ConceptMap-vn-cm-yhct-disease-catalog-to-icd10.json?${bust}`, {
+        cache: 'no-store',
+      }),
+      fetch(`${HL7_VN_BASE}/CodeSystem-vn-yhct-disease-cs.json?${bust}`, {
+        cache: 'no-store',
+      }),
+    ])
+
+    if (!catRes.ok || !cmapRes.ok || !synRes.ok) {
+      throw new Error('Không thể truy cập nguồn chuẩn HL7 FHIR Việt Nam.')
+    }
+
+    const [catalog, cmap, syndromes] = (await Promise.all([
+      catRes.json(),
+      cmapRes.json(),
+      synRes.json(),
+    ])) as [FhirCodeSystem, FhirConceptMap, FhirCodeSystem]
+
+    const catalogConcepts = catalog.concept ?? []
+    const syndromeConcepts = syndromes.concept ?? []
+    if (catalogConcepts.length === 0) {
+      throw new Error('Dữ liệu danh mục từ nguồn chuẩn rỗng.')
+    }
+
+    const icd10Map = new Map<string, string>()
+    if (icd10Bundle) {
+      for (const item of icd10Bundle.items) {
+        icd10Map.set(item.icd_code, item.name_vi)
+      }
+    }
+
+    const cmByCode = new Map<string, Array<{ code?: string; display?: string }>>()
+    for (const el of cmap.group?.[0]?.element ?? []) {
+      cmByCode.set(el.code, el.target ?? [])
+    }
+
+    const catCodeSet = new Set(catalogConcepts.map((c) => c.code))
+    const synByCode = new Map<string, FhirConcept>()
+    const childrenByParent = new Map<string, FhirConcept[]>()
+    const orphanSyndromes: FhirConcept[] = []
+
+    for (const s of syndromeConcepts) {
+      synByCode.set(s.code, s)
+      if (catCodeSet.has(s.code)) continue
+      const parts = s.code.split('.')
+      let parentCode: string | null = null
+      for (let len = parts.length - 1; len >= 2; len--) {
+        const cand = parts.slice(0, len).join('.')
+        if (catCodeSet.has(cand)) {
+          parentCode = cand
+          break
+        }
+      }
+      if (parentCode) {
+        const list = childrenByParent.get(parentCode) ?? []
+        list.push(s)
+        childrenByParent.set(parentCode, list)
+      } else {
+        orphanSyndromes.push(s)
+      }
+    }
+
+    const formatChapter = (ch: string, chName: string) => {
+      if (!ch && !chName) return ''
+      const cleanName = chName.replace(/^Dị tật bẩm,/, 'Dị tật bẩm sinh,')
+      return ch ? `${ch}. ${cleanName}` : cleanName
+    }
+
+    const formatSynSource = (srcDoc: string) => {
+      if (srcDoc === 'QD-2738-2026') return 'QĐ 2738/QĐ-BYT (Phụ lục I — Thể lâm sàng)'
+      if (srcDoc === 'QD-2552-2025') return 'QĐ 2552/QĐ-BYT (Phụ lục I — Thể lâm sàng)'
+      return 'QĐ 2552/QĐ-BYT & QĐ 2738/QĐ-BYT (Phụ lục I)'
+    }
+
+    const items: CatalogDiseaseItem[] = []
+    let insertedOrphans = false
+
+    for (let i = 0; i < catalogConcepts.length; i++) {
+      const c = catalogConcepts[i]
+      const code = c.code
+      const yhctName = (c.display || '').trim()
+      const ch = String(getFhirProp(c, 'chapter') || '')
+      const chName = String(getFhirProp(c, 'chapter-name') || '')
+      const diseaseGroup = formatChapter(ch, chName)
+      const srcApp = String(getFhirProp(c, 'source-appendix') || '07.1')
+      const amendedDoc = String(getFhirProp(c, 'amended-by-document') || '')
+      const amendedApp = String(getFhirProp(c, 'amended-by-appendix') || '')
+      const noIcd = Boolean(getFhirProp(c, 'no-icd10-mapping'))
+      const billingName = String(getFhirProp(c, 'billing-name') || '')
+      const targets = cmByCode.get(code) ?? []
+
+      const synMatch = synByCode.get(code)
+      const synSrcDoc = synMatch ? String(getFhirProp(synMatch, 'source-document') || '') : ''
+      const synCommonCode = synMatch ? String(getFhirProp(synMatch, 'ma-dung-chung') || '') : ''
+      const synEn = synMatch?.designation?.find((d) => d.language === 'en')?.value || ''
+
+      const icdCodes = targets.map((t) => t.code || '').filter(Boolean)
+      const groupCode = icdCodes.join(', ')
+
+      const cleanWestern = Array.from(
+        new Set(
+          icdCodes
+            .map((ic) => icd10Map.get(ic) || targets.find((t) => t.code === ic)?.display || '')
+            .filter(Boolean)
+        )
+      ).join('; ')
+
+      let nameVi = yhctName
+      if (cleanWestern && groupCode) {
+        nameVi =
+          yhctName.toLowerCase() === cleanWestern.toLowerCase()
+            ? `${yhctName} [${groupCode}]`
+            : `${yhctName} — ${cleanWestern} [${groupCode}]`
+      } else if (groupCode) {
+        nameVi = `${yhctName} [${groupCode}]`
+      }
+
+      const extraSearch: string[] = []
+      if (synCommonCode) extraSearch.push(synCommonCode)
+      if (billingName && billingName !== nameVi) extraSearch.push(billingName)
+      const groupName = extraSearch.join(' • ')
+
+      const descParts: string[] = []
+      if (srcApp === 'QD-1978-2026') {
+        descParts.push('QĐ 1978/QĐ-BYT (Bổ sung 01/07/2026)')
+      } else if (amendedDoc === 'QD-1978-2026' && noIcd) {
+        descParts.push('QĐ 7603/QĐ-BYT • QĐ 1978/QĐ-BYT (PL 02 - Không ánh xạ ICD-10)')
+      } else if (amendedDoc === 'QD-1978-2026') {
+        descParts.push('QĐ 7603/QĐ-BYT • Sửa đổi QĐ 1978/QĐ-BYT (01/07/2026)')
+      } else if (amendedApp) {
+        descParts.push(`QĐ 7603/QĐ-BYT (PL 07.1, sửa đổi PL ${amendedApp})`)
+      } else {
+        descParts.push('QĐ 7603/QĐ-BYT (Phụ lục 07.1)')
+      }
+      if (synSrcDoc === 'QD-2552-2025') descParts.push('QĐ 2552/QĐ-BYT')
+      else if (synSrcDoc === 'QD-2738-2026') descParts.push('QĐ 2738/QĐ-BYT')
+      const description = descParts.join(' & ')
+
+      const guidanceParts: string[] = []
+      if (c.definition) guidanceParts.push(c.definition)
+      if (billingName) guidanceParts.push(`Tên trên bảng kê BHYT: ${billingName}.`)
+      if (noIcd) {
+        guidanceParts.push(
+          'Theo Phụ lục 02 QĐ 1978/QĐ-BYT (01/07/2026): mã này không sử dụng ánh xạ mã ICD-10.'
+        )
+      } else if (amendedDoc === 'QD-1978-2026' && groupCode) {
+        guidanceParts.push(`Ánh xạ ICD-10 đã cập nhật theo QĐ 1978/QĐ-BYT (01/07/2026): ${groupCode}.`)
+      }
+      if (synMatch?.definition) guidanceParts.push(synMatch.definition)
+
+      items.push(
+        buildYhctCatalogItem([
+          code,
+          nameVi,
+          synEn,
+          diseaseGroup,
+          groupCode,
+          groupName,
+          description,
+          guidanceParts.join('\n'),
+        ])
+      )
+
+      const children = childrenByParent.get(code) ?? []
+      for (const child of children) {
+        const cSrcDoc = String(getFhirProp(child, 'source-document') || '')
+        const cCommonCode = String(getFhirProp(child, 'ma-dung-chung') || '')
+        const cEn = child.designation?.find((d) => d.language === 'en')?.value || ''
+        const cRawIcd = String(getFhirProp(child, 'icd10') || '')
+        const cYhhd = String(getFhirProp(child, 'yhhd-name') || '')
+
+        let cIcd = cRawIcd
+        let cDisplay = (child.display || '').trim()
+        let cGuidance = child.definition || ''
+        if (cRawIcd === 'I84' && groupCode === 'K64') {
+          cIcd = 'K64'
+          cDisplay = cDisplay.replace('[I84]', '[K64]')
+          cGuidance +=
+            '\nCập nhật ánh xạ ICD-10 theo QĐ 1978/QĐ-BYT & TT 06/2026/TT-BYT: K64 (thay mã cũ I84).'
+        } else if (cRawIcd === 'A97' && groupCode === 'A97.9') {
+          cIcd = 'A97.9'
+          cDisplay = cDisplay.replace('[A97]', '[A97.9]')
+          cGuidance +=
+            '\nCập nhật ánh xạ ICD-10 theo QĐ 1978/QĐ-BYT & TT 06/2026/TT-BYT: A97.9 (thay mã cũ A97).'
+        }
+
+        items.push(
+          buildYhctCatalogItem([
+            child.code,
+            cDisplay,
+            cEn,
+            diseaseGroup,
+            cIcd,
+            [cCommonCode, cYhhd].filter(Boolean).join(' • '),
+            formatSynSource(cSrcDoc),
+            cGuidance,
+          ])
+        )
+      }
+
+      const nextCh = catalogConcepts[i + 1]
+        ? String(getFhirProp(catalogConcepts[i + 1], 'chapter') || '')
+        : ''
+      if (!insertedOrphans && ch === 'V' && nextCh !== 'V') {
+        insertedOrphans = true
+        for (const o of orphanSyndromes) {
+          const oSrcDoc = String(getFhirProp(o, 'source-document') || '')
+          const oCommonCode = String(getFhirProp(o, 'ma-dung-chung') || '')
+          const oIcd = String(getFhirProp(o, 'icd10') || '')
+          items.push(
+            buildYhctCatalogItem([
+              o.code,
+              (o.display || '').trim(),
+              '',
+              'V. Bệnh rối loạn tâm thần và hành vi',
+              oIcd,
+              [oCommonCode, 'Rối loạn tiểu tiện không thực tổn'].filter(Boolean).join(' • '),
+              formatSynSource(oSrcDoc),
+              o.definition || '',
+            ])
+          )
+        }
+      }
+    }
+
+    const upstreamVersion = catalog.version || syndromes.version || '0.10.0'
+    const bundle: IcdYhctCatalogBundle = {
+      version: `VN-Core ${upstreamVersion}`,
+      source:
+        'QĐ 7603/QĐ-BYT (PL 07.1), sửa đổi QĐ 1978/QĐ-BYT (01/07/2026) & Thể lâm sàng QĐ 2552/QĐ-BYT, QĐ 2738/QĐ-BYT',
+      totalCount: items.length,
+      items,
+    }
+    cachedYhct = bundle
+    return { bundle, fromUpstream: true, upstreamVersion }
+  } catch {
+    const bundle = await loadIcdYhctCatalog({ forceRefresh: true })
+    return { bundle, fromUpstream: false, upstreamVersion: bundle.version }
+  }
+}
+
+/**
+ * Kiểm tra phiên bản ICD-10 mới nhất trên cổng chuẩn HL7 FHIR Việt Nam và tải lại tệp danh mục ICD-10 cục bộ.
+ */
+export async function fetchLatestIcd10Catalog(): Promise<{
+  bundle: Icd10CatalogBundle
+  fromUpstream: boolean
+  upstreamVersion: string
+  upstreamCount: number | null
+}> {
+  const bundle = await loadIcd10Catalog({ forceRefresh: true })
+  try {
+    const res = await fetch(`${HL7_VN_BASE}/CodeSystem-vn-icd10-cs.json?t=${Date.now()}`, {
+      cache: 'no-store',
+    })
+    if (!res.ok) throw new Error('Không thể kiểm tra metadata ICD-10.')
+    const meta = (await res.json()) as FhirCodeSystem
+    return {
+      bundle,
+      fromUpstream: true,
+      upstreamVersion: meta.version || bundle.version,
+      upstreamCount: typeof meta.count === 'number' ? meta.count : null,
+    }
+  } catch {
+    return {
+      bundle,
+      fromUpstream: false,
+      upstreamVersion: bundle.version,
+      upstreamCount: null,
+    }
   }
 }
 
@@ -416,7 +805,9 @@ export function searchCatalogDiseases(
   const rawNorm = tokens.join(' ')
   const exactCode: CatalogDiseaseItem[] = []
   const prefixCode: CatalogDiseaseItem[] = []
+  const exactGroupCode: CatalogDiseaseItem[] = []
   const favMatches: CatalogDiseaseItem[] = []
+  const phraseMatches: CatalogDiseaseItem[] = []
   const otherMatches: CatalogDiseaseItem[] = []
 
   for (const item of items) {
@@ -431,12 +822,23 @@ export function searchCatalogDiseases(
     if (!ok) continue
 
     const codeLower = item.icd_code.toLowerCase()
+    const groupCodeLower = item.group_code.toLowerCase()
     if (codeLower === rawNorm) {
       exactCode.push(item)
     } else if (codeLower.startsWith(rawNorm)) {
       prefixCode.push(item)
+    } else if (
+      groupCodeLower &&
+      (groupCodeLower === rawNorm ||
+        groupCodeLower
+          .split(/,\s*/)
+          .some((g) => g === rawNorm))
+    ) {
+      exactGroupCode.push(item)
     } else if (item.is_favorite) {
       favMatches.push(item)
+    } else if (tokens.length > 1 && item.search_key.includes(rawNorm)) {
+      phraseMatches.push(item)
     } else {
       otherMatches.push(item)
     }
@@ -449,8 +851,16 @@ export function searchCatalogDiseases(
       return bScore - aScore
     }
     prefixCode.sort(sortLeafFirst)
+    phraseMatches.sort(sortLeafFirst)
     otherMatches.sort(sortLeafFirst)
   }
 
-  return [...exactCode, ...prefixCode, ...favMatches, ...otherMatches].slice(0, limit)
+  return [
+    ...exactCode,
+    ...prefixCode,
+    ...exactGroupCode,
+    ...favMatches,
+    ...phraseMatches,
+    ...otherMatches,
+  ].slice(0, limit)
 }

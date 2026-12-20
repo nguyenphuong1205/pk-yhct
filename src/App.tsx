@@ -1,20 +1,51 @@
-import { useCallback, useState } from 'react'
+import { Suspense, lazy, useCallback, useState } from 'react'
 import { CheckCircle2, AlertCircle, Clock } from 'lucide-react'
 import { useAuth } from './contexts/AuthContext'
-import { AuthPage } from './pages/AuthPage'
 import { Layout } from './components/Layout'
 import type { NavKey } from './components/Layout'
-import { DashboardPage } from './pages/DashboardPage'
-import { PatientsPage } from './pages/PatientsPage'
-import { AppointmentsPage } from './pages/AppointmentsPage'
-import { MedicalRecordsPage } from './pages/MedicalRecordsPage'
-import { PatientHistoryPage } from './pages/PatientHistoryPage'
-import { InvoicesPage } from './pages/InvoicesPage'
-import { HerbsPage } from './pages/HerbsPage'
-import { TreatmentsPage } from './pages/TreatmentsPage'
-import { DiseasesPage } from './pages/DiseasesPage'
-import { SettingsPage } from './pages/SettingsPage'
-import { PublicInvoiceLookupPage } from './pages/PublicInvoiceLookupPage'
+
+const AuthPage = lazy(() =>
+  import('./pages/AuthPage').then((m) => ({ default: m.AuthPage }))
+)
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+)
+const PatientsPage = lazy(() =>
+  import('./pages/PatientsPage').then((m) => ({ default: m.PatientsPage }))
+)
+const MedicalRecordsPage = lazy(() =>
+  import('./pages/MedicalRecordsPage').then((m) => ({ default: m.MedicalRecordsPage }))
+)
+const PatientHistoryPage = lazy(() =>
+  import('./pages/PatientHistoryPage').then((m) => ({ default: m.PatientHistoryPage }))
+)
+const InvoicesPage = lazy(() =>
+  import('./pages/InvoicesPage').then((m) => ({ default: m.InvoicesPage }))
+)
+const HerbsPage = lazy(() =>
+  import('./pages/HerbsPage').then((m) => ({ default: m.HerbsPage }))
+)
+const TreatmentsPage = lazy(() =>
+  import('./pages/TreatmentsPage').then((m) => ({ default: m.TreatmentsPage }))
+)
+const DiseasesPage = lazy(() =>
+  import('./pages/DiseasesPage').then((m) => ({ default: m.DiseasesPage }))
+)
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+)
+const PublicInvoiceLookupPage = lazy(() =>
+  import('./pages/PublicInvoiceLookupPage').then((m) => ({ default: m.PublicInvoiceLookupPage }))
+)
+
+function PageFallback() {
+  return (
+    <div className="flex min-h-[40vh] flex-col items-center justify-center gap-3 py-16 text-stone-500">
+      <div className="h-7 w-7 animate-spin rounded-full border-2 border-emerald-600 border-t-transparent" />
+      <p className="text-xs font-medium">Đang tải trang...</p>
+    </div>
+  )
+}
 
 interface ToastState {
   id: number
@@ -33,6 +64,8 @@ export default function App() {
     patientId: number
     appointmentId?: number
   } | null>(null)
+  const [openClinicPatientId, setOpenClinicPatientId] = useState<number | null>(null)
+  const [openClinicChartId, setOpenClinicChartId] = useState<number | null>(null)
   const [prefillInvoiceRecordId, setPrefillInvoiceRecordId] = useState<number | null>(null)
   const [toast, setToast] = useState<ToastState | null>(null)
 
@@ -53,6 +86,17 @@ export default function App() {
     setPrefillExam(null)
   }, [])
 
+  const handleOpenPatientInClinic = useCallback((patientId: number, chartId?: number) => {
+    setOpenClinicPatientId(patientId)
+    setOpenClinicChartId(chartId ?? null)
+    setActiveNav('records')
+  }, [])
+
+  const clearOpenClinicPatient = useCallback(() => {
+    setOpenClinicPatientId(null)
+    setOpenClinicChartId(null)
+  }, [])
+
   const handleIssueInvoice = useCallback((medicalRecordId: number) => {
     setPrefillInvoiceRecordId(medicalRecordId)
     setActiveNav('invoices')
@@ -69,10 +113,12 @@ export default function App() {
 
   if (publicLookupCode !== null) {
     return (
-      <PublicInvoiceLookupPage
-        initialCode={publicLookupCode}
-        onExit={handleExitPublicLookup}
-      />
+      <Suspense fallback={<PageFallback />}>
+        <PublicInvoiceLookupPage
+          initialCode={publicLookupCode}
+          onExit={handleExitPublicLookup}
+        />
+      </Suspense>
     )
   }
 
@@ -94,52 +140,64 @@ export default function App() {
   // Mandatory authentication gate (also keeps user on AuthPage during password recovery)
   if (!session || isPasswordRecovery) {
     return (
-      <AuthPage
-        onPasswordResetSuccess={() => notify('Đã cập nhật mật khẩu mới thành công!')}
-      />
+      <Suspense fallback={<PageFallback />}>
+        <AuthPage
+          onPasswordResetSuccess={() => notify('Đã cập nhật mật khẩu mới thành công!')}
+        />
+      </Suspense>
     )
   }
 
   return (
     <>
       <Layout activeNav={activeNav} onSelectNav={setActiveNav}>
-        {activeNav === 'dashboard' && (
-          <DashboardPage
-            onNavigate={setActiveNav}
-            onStartExamFromAppointment={handleStartExam}
-            onNotify={notify}
-          />
-        )}
-        {activeNav === 'patients' && <PatientsPage onNotify={notify} />}
-        {activeNav === 'appointments' && (
-          <AppointmentsPage onStartExam={handleStartExam} onNotify={notify} />
-        )}
-        {activeNav === 'records' && (
-          <MedicalRecordsPage
-            prefillExam={prefillExam}
-            onClearPrefill={clearPrefill}
-            onIssueInvoice={handleIssueInvoice}
-            onNotify={notify}
-          />
-        )}
-        {activeNav === 'history' && (
-          <PatientHistoryPage
-            onStartExamForPatient={(patientId) => handleStartExam(patientId)}
-            onNotify={notify}
-          />
-        )}
-        {activeNav === 'invoices' && (
-          <InvoicesPage
-            prefillMedicalRecordId={prefillInvoiceRecordId}
-            onClearPrefill={clearInvoicePrefill}
-            onNavigateSettings={() => setActiveNav('settings')}
-            onNotify={notify}
-          />
-        )}
-        {activeNav === 'herbs' && <HerbsPage onNotify={notify} />}
-        {activeNav === 'treatments' && <TreatmentsPage onNotify={notify} />}
-        {activeNav === 'diseases' && <DiseasesPage onNotify={notify} />}
-        {activeNav === 'settings' && <SettingsPage onNotify={notify} />}
+        <Suspense fallback={<PageFallback />}>
+          {activeNav === 'dashboard' && (
+            <DashboardPage
+              onNavigate={setActiveNav}
+              onOpenPatientInClinic={handleOpenPatientInClinic}
+              onNotify={notify}
+            />
+          )}
+          {activeNav === 'patients' && (
+            <PatientsPage
+              onOpenPatientInClinic={handleOpenPatientInClinic}
+              onNotify={notify}
+            />
+          )}
+          {activeNav === 'records' && (
+            <MedicalRecordsPage
+              prefillExam={prefillExam}
+              onClearPrefill={clearPrefill}
+              initialPatientId={openClinicPatientId}
+              initialChartId={openClinicChartId}
+              onClearInitialPatient={clearOpenClinicPatient}
+              onIssueInvoice={handleIssueInvoice}
+              onNotify={notify}
+            />
+          )}
+          {activeNav === 'history' && (
+            <PatientHistoryPage
+              onStartExamForPatient={(patientId) => handleStartExam(patientId)}
+              onOpenTreatmentSheet={(patientId, chartId) =>
+                handleOpenPatientInClinic(patientId, chartId)
+              }
+              onNotify={notify}
+            />
+          )}
+          {activeNav === 'invoices' && (
+            <InvoicesPage
+              prefillMedicalRecordId={prefillInvoiceRecordId}
+              onClearPrefill={clearInvoicePrefill}
+              onNavigateSettings={() => setActiveNav('settings')}
+              onNotify={notify}
+            />
+          )}
+          {activeNav === 'herbs' && <HerbsPage onNotify={notify} />}
+          {activeNav === 'treatments' && <TreatmentsPage onNotify={notify} />}
+          {activeNav === 'diseases' && <DiseasesPage onNotify={notify} />}
+          {activeNav === 'settings' && <SettingsPage onNotify={notify} />}
+        </Suspense>
       </Layout>
 
       {idleWarningSeconds !== null && (

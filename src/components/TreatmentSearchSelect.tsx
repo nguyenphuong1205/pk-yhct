@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, Search, X } from 'lucide-react'
-import { formatCurrency } from '../lib/format'
+import { formatCurrency, scoreVietnameseMatch } from '../lib/format'
 import type { Treatment } from '../types/database'
 
 interface TreatmentSearchSelectProps {
@@ -9,16 +9,6 @@ interface TreatmentSearchSelectProps {
   onChange: (treatment: Treatment | null) => void
   placeholder?: string
   required?: boolean
-}
-
-function normalizeVietnamese(str: string): string {
-  return str
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .toLowerCase()
-    .trim()
 }
 
 export function TreatmentSearchSelect({
@@ -52,13 +42,14 @@ export function TreatmentSearchSelect({
   const filtered = useMemo(() => {
     const trimmed = query.trim()
     if (!trimmed) return treatments
-    const normQuery = normalizeVietnamese(trimmed)
-    return treatments.filter((t) => {
-      const matchName = normalizeVietnamese(t.name).includes(normQuery)
-      const matchCode = t.service_code ? normalizeVietnamese(t.service_code).includes(normQuery) : false
-      const matchCat = normalizeVietnamese(t.category || '').includes(normQuery)
-      return matchName || matchCode || matchCat
-    })
+    const scored: { item: Treatment; score: number }[] = []
+    for (const t of treatments) {
+      const haystack = `${t.name} ${t.service_code ?? ''} ${t.category ?? ''}`
+      const score = scoreVietnameseMatch(haystack, trimmed)
+      if (score > 0) scored.push({ item: t, score })
+    }
+    scored.sort((a, b) => b.score - a.score)
+    return scored.map((s) => s.item)
   }, [treatments, query])
 
   const handleSelect = (treatment: Treatment) => {

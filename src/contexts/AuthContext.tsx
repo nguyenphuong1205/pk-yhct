@@ -96,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const lastActivityRef = useRef<number>(Date.now())
   const signingOutIdleRef = useRef(false)
+  const loadedProfileUserIdRef = useRef<string | null>(null)
 
   const loadClinic = useCallback(async (clinicId: number | null) => {
     if (!clinicId) {
@@ -111,7 +112,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const loadProfile = useCallback(
-    async (user: User) => {
+    async (user: User, force = false) => {
+      if (!force && loadedProfileUserIdRef.current === user.id) {
+        return
+      }
+      loadedProfileUserIdRef.current = user.id
       const { data, error } = await supabase
         .from('profiles')
         .select('*')
@@ -124,6 +129,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return
       }
 
+      loadedProfileUserIdRef.current = null
       setProfile(null)
       setClinic(null)
     },
@@ -132,6 +138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     clearStoredActivity()
+    loadedProfileUserIdRef.current = null
     setIdleWarningSeconds(null)
     await supabase.auth.signOut()
     setSession(null)
@@ -192,9 +199,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!mounted) return
+      if (event === 'INITIAL_SESSION') return
       if (event === 'PASSWORD_RECOVERY') {
         setIsPasswordRecovery(true)
       } else if (event === 'SIGNED_OUT') {
+        loadedProfileUserIdRef.current = null
         setIsPasswordRecovery(false)
         setIdleWarningSeconds(null)
       } else if (event === 'SIGNED_IN') {
@@ -208,6 +217,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (nextSession?.user) {
         void loadProfile(nextSession.user)
       } else {
+        loadedProfileUserIdRef.current = null
         setProfile(null)
         setClinic(null)
       }
@@ -320,7 +330,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshProfile = useCallback(async () => {
     if (session?.user) {
-      await loadProfile(session.user)
+      await loadProfile(session.user, true)
     }
   }, [session, loadProfile])
 
