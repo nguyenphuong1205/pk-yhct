@@ -22,6 +22,11 @@ const PatientHistoryPage = lazy(() =>
 const InvoicesPage = lazy(() =>
   import('./pages/InvoicesPage').then((m) => ({ default: m.InvoicesPage }))
 )
+const NationalPrescriptionsPage = lazy(() =>
+  import('./pages/NationalPrescriptionsPage').then((m) => ({
+    default: m.NationalPrescriptionsPage,
+  }))
+)
 const HerbsPage = lazy(() =>
   import('./pages/HerbsPage').then((m) => ({ default: m.HerbsPage }))
 )
@@ -33,6 +38,9 @@ const DiseasesPage = lazy(() =>
 )
 const HerbalFormulasPage = lazy(() =>
   import('./pages/HerbalFormulasPage').then((m) => ({ default: m.HerbalFormulasPage }))
+)
+const SignaturesPage = lazy(() =>
+  import('./pages/SignaturesPage').then((m) => ({ default: m.SignaturesPage }))
 )
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
@@ -220,6 +228,14 @@ export default function App() {
               onNotify={notify}
             />
           )}
+          {activeNav === 'national_prescriptions' && (
+            <NationalPrescriptionsPage
+              onOpenMedicalRecord={(patientId, recordId, chartId) =>
+                handleOpenPatientInClinic(patientId, chartId, recordId)
+              }
+              onNotify={notify}
+            />
+          )}
           {activeNav === 'herbs' && (
             <HerbsPage
               initialTab={herbsInitialIntent?.tab}
@@ -231,6 +247,7 @@ export default function App() {
           {activeNav === 'treatments' && <TreatmentsPage onNotify={notify} />}
           {activeNav === 'diseases' && <DiseasesPage onNotify={notify} />}
           {activeNav === 'formulas' && <HerbalFormulasPage onNotify={notify} />}
+          {activeNav === 'signatures' && <SignaturesPage onNotify={notify} />}
           {activeNav === 'settings' && <SettingsPage onNotify={notify} />}
         </Suspense>
       </Layout>

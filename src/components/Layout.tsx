@@ -12,6 +12,8 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  PenTool,
+  Pill,
   Receipt,
   ScrollText,
   Settings,
@@ -19,6 +21,7 @@ import {
   X,
 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
+import { useDoctorSignatures } from '../lib/signatureUtils'
 
 export type NavKey =
   | 'dashboard'
@@ -26,10 +29,12 @@ export type NavKey =
   | 'records'
   | 'history'
   | 'invoices'
+  | 'national_prescriptions'
   | 'herbs'
   | 'treatments'
   | 'diseases'
   | 'formulas'
+  | 'signatures'
   | 'settings'
 
 interface NavItem {
@@ -43,6 +48,7 @@ const DATA_SUB_ITEMS: NavItem[] = [
   { key: 'treatments', label: 'Thủ thuật YHCT', icon: Activity, parentLabel: 'Dữ liệu' },
   { key: 'diseases', label: 'Danh mục bệnh tật', icon: BookOpen, parentLabel: 'Dữ liệu' },
   { key: 'formulas', label: 'Bài thuốc thang', icon: ScrollText, parentLabel: 'Dữ liệu' },
+  { key: 'signatures', label: 'Chữ ký', icon: PenTool, parentLabel: 'Dữ liệu' },
 ]
 
 const PRIMARY_NAV_ITEMS: NavItem[] = [
@@ -51,6 +57,7 @@ const PRIMARY_NAV_ITEMS: NavItem[] = [
   { key: 'records', label: 'Phòng khám', icon: ClipboardList },
   { key: 'history', label: 'Hồ sơ bệnh án', icon: FileHeart },
   { key: 'invoices', label: 'Hóa đơn điện tử', icon: Receipt },
+  { key: 'national_prescriptions', label: 'Đơn thuốc quốc gia', icon: Pill },
   { key: 'herbs', label: 'Kho thuốc & Vật tư', icon: Leaf },
 ]
 
@@ -74,6 +81,8 @@ interface LayoutProps {
 
 export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
   const { profile, clinic, user, signOut } = useAuth()
+  // Warm clinic doctor signatures cache early so print portals render them immediately
+  useDoctorSignatures(clinic?.id)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const isDataSectionActive = DATA_SUB_ITEMS.some((item) => item.key === activeNav)

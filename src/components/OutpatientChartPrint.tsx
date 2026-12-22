@@ -1,4 +1,5 @@
 import { calculateAge } from '../lib/format'
+import { findMatchingSignature, useDoctorSignatures } from '../lib/signatureUtils'
 import type { Clinic, Patient, Profile } from '../types/database'
 import type { OutpatientChartFormData, TreatmentSheetEntry } from '../types/medicalChart'
 
@@ -130,6 +131,29 @@ export function OutpatientChartPrint({
   const sign1 = parseDateParts(d.sign_date)
   const sign2 = parseDateParts(d.part2_sign_datetime)
   const sign3 = parseDateParts(d.summary_sign_date)
+
+  const signatures = useDoctorSignatures(clinic?.id)
+  const directorSignature = findMatchingSignature(signatures, {
+    name: d.director_name,
+    titleKeyword: 'giam doc',
+    allowDefaultWhenBlank: false,
+  })
+  const headOfDeptSignature = findMatchingSignature(signatures, {
+    name: d.head_of_dept_name,
+    titleKeyword: 'truong khoa',
+    allowDefaultWhenBlank: false,
+  })
+  const treatingDoctorName = d.treating_doctor_name?.trim() || ''
+  const treatingDoctorSignature = findMatchingSignature(signatures, {
+    name: treatingDoctorName,
+    profileId: profile?.id,
+    allowDefaultWhenBlank: true,
+  })
+  const printedDirectorName = d.director_name?.trim() || directorSignature?.doctor_name || ''
+  const printedHeadOfDeptName =
+    d.head_of_dept_name?.trim() || headOfDeptSignature?.doctor_name || ''
+  const printedTreatingDoctorName =
+    treatingDoctorName || treatingDoctorSignature?.doctor_name || ''
 
   return (
     <div className="print-doc">
@@ -492,13 +516,31 @@ export function OutpatientChartPrint({
             <p className="invisible italic">&nbsp;</p>
             <p className="font-bold">Giám đốc</p>
             <p className="italic">(Ký, ghi rõ họ tên và đóng dấu)</p>
-            {d.director_name && <p className="mt-16 font-bold">{d.director_name}</p>}
+            <div className="print-signature-slot">
+              {directorSignature && (
+                <img
+                  src={directorSignature.signature_data_url}
+                  alt={`Chữ ký ${printedDirectorName}`}
+                  className="print-signature-img"
+                />
+              )}
+            </div>
+            {printedDirectorName && <p className="font-bold">{printedDirectorName}</p>}
           </div>
           <div>
             <p className="invisible italic">&nbsp;</p>
             <p className="font-bold">Trưởng khoa</p>
             <p className="italic">(Ký và ghi rõ họ tên)</p>
-            {d.head_of_dept_name && <p className="mt-16 font-bold">{d.head_of_dept_name}</p>}
+            <div className="print-signature-slot">
+              {headOfDeptSignature && (
+                <img
+                  src={headOfDeptSignature.signature_data_url}
+                  alt={`Chữ ký ${printedHeadOfDeptName}`}
+                  className="print-signature-img"
+                />
+              )}
+            </div>
+            {printedHeadOfDeptName && <p className="font-bold">{printedHeadOfDeptName}</p>}
           </div>
           <div>
             <p className="italic">
@@ -506,7 +548,16 @@ export function OutpatientChartPrint({
             </p>
             <p className="font-bold">Thầy thuốc khám bệnh, chữa bệnh</p>
             <p className="italic">(Ký và ghi rõ họ tên)</p>
-            {d.treating_doctor_name && <p className="mt-16 font-bold">{d.treating_doctor_name}</p>}
+            <div className="print-signature-slot">
+              {treatingDoctorSignature && (
+                <img
+                  src={treatingDoctorSignature.signature_data_url}
+                  alt={`Chữ ký ${printedTreatingDoctorName}`}
+                  className="print-signature-img"
+                />
+              )}
+            </div>
+            {printedTreatingDoctorName && <p className="font-bold">{printedTreatingDoctorName}</p>}
           </div>
         </div>
       </section>
@@ -706,7 +757,16 @@ export function OutpatientChartPrint({
             </p>
             <p className="mt-1 font-bold">Thầy thuốc khám bệnh, chữa bệnh</p>
             <p className="italic">(Ký, ghi rõ họ tên)</p>
-            {d.treating_doctor_name && <p className="mt-16 font-bold">{d.treating_doctor_name}</p>}
+            <div className="print-signature-slot">
+              {treatingDoctorSignature && (
+                <img
+                  src={treatingDoctorSignature.signature_data_url}
+                  alt={`Chữ ký ${printedTreatingDoctorName}`}
+                  className="print-signature-img"
+                />
+              )}
+            </div>
+            {printedTreatingDoctorName && <p className="font-bold">{printedTreatingDoctorName}</p>}
           </div>
         </div>
       </section>
@@ -838,7 +898,18 @@ export function OutpatientChartPrint({
               </p>
               <p className="mt-1 font-bold">Thầy thuốc khám bệnh, chữa bệnh</p>
               <p className="italic">(Ký, ghi rõ họ tên)</p>
-              {d.treating_doctor_name && <p className="mt-16 font-bold">{d.treating_doctor_name}</p>}
+              <div className="print-signature-slot">
+                {treatingDoctorSignature && (
+                  <img
+                    src={treatingDoctorSignature.signature_data_url}
+                    alt={`Chữ ký ${printedTreatingDoctorName}`}
+                    className="print-signature-img"
+                  />
+                )}
+              </div>
+              {printedTreatingDoctorName && (
+                <p className="font-bold">{printedTreatingDoctorName}</p>
+              )}
             </div>
           </div>
         </div>

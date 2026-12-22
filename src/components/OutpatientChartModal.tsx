@@ -9,6 +9,7 @@ import {
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { usePrintPortal } from '../lib/printHelper'
+import { findMatchingSignature, useDoctorSignatures } from '../lib/signatureUtils'
 import {
   calculateAge,
   formatDate,
@@ -591,6 +592,7 @@ export function OutpatientChartModal({
   onNotify,
 }: OutpatientChartModalProps) {
   const { user, clinic, profile } = useAuth()
+  const doctorSignatures = useDoctorSignatures(clinic?.id)
   const [activeTab, setActiveTab] = useState<EditorTab>('part1')
   const [chartNumber, setChartNumber] = useState('')
   const [archiveNumber, setArchiveNumber] = useState('')
@@ -607,6 +609,33 @@ export function OutpatientChartModal({
   const treatmentSheets = useMemo(
     () => buildTreatmentSheetEntries(patientRecords),
     [patientRecords]
+  )
+  const directorSig = useMemo(
+    () =>
+      findMatchingSignature(doctorSignatures, {
+        name: formData.director_name,
+        titleKeyword: 'giam doc',
+        allowDefaultWhenBlank: false,
+      }),
+    [doctorSignatures, formData.director_name]
+  )
+  const headOfDeptSig = useMemo(
+    () =>
+      findMatchingSignature(doctorSignatures, {
+        name: formData.head_of_dept_name,
+        titleKeyword: 'truong khoa',
+        allowDefaultWhenBlank: false,
+      }),
+    [doctorSignatures, formData.head_of_dept_name]
+  )
+  const treatingDoctorSig = useMemo(
+    () =>
+      findMatchingSignature(doctorSignatures, {
+        name: formData.treating_doctor_name,
+        profileId: profile?.id,
+        allowDefaultWhenBlank: true,
+      }),
+    [doctorSignatures, formData.treating_doctor_name, profile?.id]
   )
   const [saving, setSaving] = useState(false)
   const [printMode, setPrintMode] = useState<'chart' | 'sheet' | null>(null)
@@ -1504,24 +1533,42 @@ export function OutpatientChartModal({
                     <div className="flex flex-col items-center text-center sm:pt-7">
                       <p className="text-xs font-bold text-stone-800">Giám đốc</p>
                       <p className="mt-0.5 text-[11px] italic text-stone-400">(Ký, ghi rõ họ tên)</p>
+                      <div className="my-2 flex h-14 w-full items-center justify-center">
+                        {directorSig && (
+                          <img
+                            src={directorSig.signature_data_url}
+                            alt={`Chữ ký ${directorSig.doctor_name}`}
+                            className="max-h-13 max-w-[160px] object-contain mix-blend-multiply"
+                          />
+                        )}
+                      </div>
                       <input
                         type="text"
                         value={formData.director_name}
                         onChange={(e) => patch('director_name', e.target.value)}
-                        placeholder="Nhập họ tên Giám đốc..."
-                        className="mt-10 w-full max-w-[280px] rounded-lg border border-stone-200 px-3 py-2 text-center text-xs outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                        placeholder={directorSig?.doctor_name || 'Nhập họ tên Giám đốc...'}
+                        className="w-full max-w-[280px] rounded-lg border border-stone-200 px-3 py-2 text-center text-xs outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
                       />
                     </div>
 
                     <div className="flex flex-col items-center text-center sm:pt-7">
                       <p className="text-xs font-bold text-stone-800">Trưởng khoa</p>
                       <p className="mt-0.5 text-[11px] italic text-stone-400">(Ký, ghi rõ họ tên)</p>
+                      <div className="my-2 flex h-14 w-full items-center justify-center">
+                        {headOfDeptSig && (
+                          <img
+                            src={headOfDeptSig.signature_data_url}
+                            alt={`Chữ ký ${headOfDeptSig.doctor_name}`}
+                            className="max-h-13 max-w-[160px] object-contain mix-blend-multiply"
+                          />
+                        )}
+                      </div>
                       <input
                         type="text"
                         value={formData.head_of_dept_name}
                         onChange={(e) => patch('head_of_dept_name', e.target.value)}
-                        placeholder="Nhập họ tên Trưởng khoa..."
-                        className="mt-10 w-full max-w-[280px] rounded-lg border border-stone-200 px-3 py-2 text-center text-xs outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                        placeholder={headOfDeptSig?.doctor_name || 'Nhập họ tên Trưởng khoa...'}
+                        className="w-full max-w-[280px] rounded-lg border border-stone-200 px-3 py-2 text-center text-xs outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
                       />
                     </div>
 
@@ -1539,12 +1586,21 @@ export function OutpatientChartModal({
                         Thầy thuốc khám bệnh, chữa bệnh
                       </p>
                       <p className="mt-0.5 text-[11px] italic text-stone-400">(Ký, ghi rõ họ tên)</p>
+                      <div className="my-2 flex h-14 w-full items-center justify-center">
+                        {treatingDoctorSig && (
+                          <img
+                            src={treatingDoctorSig.signature_data_url}
+                            alt={`Chữ ký ${treatingDoctorSig.doctor_name}`}
+                            className="max-h-13 max-w-[160px] object-contain mix-blend-multiply"
+                          />
+                        )}
+                      </div>
                       <input
                         type="text"
                         value={formData.treating_doctor_name}
                         onChange={(e) => patch('treating_doctor_name', e.target.value)}
-                        placeholder="Nhập họ tên Thầy thuốc..."
-                        className="mt-10 w-full max-w-[280px] rounded-lg border border-stone-200 px-3 py-2 text-center text-xs outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                        placeholder={treatingDoctorSig?.doctor_name || 'Nhập họ tên Thầy thuốc...'}
+                        className="w-full max-w-[280px] rounded-lg border border-stone-200 px-3 py-2 text-center text-xs outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
                       />
                     </div>
                   </div>
@@ -2095,12 +2151,21 @@ export function OutpatientChartModal({
                         Thầy thuốc khám bệnh, chữa bệnh
                       </p>
                       <p className="mt-0.5 text-[11px] italic text-stone-400">(Ký, ghi rõ họ tên)</p>
+                      <div className="my-2 flex h-14 w-full items-center justify-center">
+                        {treatingDoctorSig && (
+                          <img
+                            src={treatingDoctorSig.signature_data_url}
+                            alt={`Chữ ký ${treatingDoctorSig.doctor_name}`}
+                            className="max-h-13 max-w-[160px] object-contain mix-blend-multiply"
+                          />
+                        )}
+                      </div>
                       <input
                         type="text"
                         value={formData.treating_doctor_name}
                         onChange={(e) => patch('treating_doctor_name', e.target.value)}
-                        placeholder="Nhập họ tên Thầy thuốc..."
-                        className="mt-10 w-full max-w-[280px] rounded-lg border border-stone-200 px-3 py-2 text-center text-xs outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                        placeholder={treatingDoctorSig?.doctor_name || 'Nhập họ tên Thầy thuốc...'}
+                        className="w-full max-w-[280px] rounded-lg border border-stone-200 px-3 py-2 text-center text-xs outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
                       />
                     </div>
                   </div>
@@ -2371,12 +2436,21 @@ export function OutpatientChartModal({
                         Thầy thuốc khám bệnh, chữa bệnh
                       </p>
                       <p className="mt-0.5 text-[11px] italic text-stone-400">(Ký, ghi rõ họ tên)</p>
+                      <div className="my-2 flex h-14 w-full items-center justify-center">
+                        {treatingDoctorSig && (
+                          <img
+                            src={treatingDoctorSig.signature_data_url}
+                            alt={`Chữ ký ${treatingDoctorSig.doctor_name}`}
+                            className="max-h-13 max-w-[160px] object-contain mix-blend-multiply"
+                          />
+                        )}
+                      </div>
                       <input
                         type="text"
                         value={formData.treating_doctor_name}
                         onChange={(e) => patch('treating_doctor_name', e.target.value)}
-                        placeholder="Nhập họ tên Thầy thuốc..."
-                        className="mt-10 w-full max-w-[280px] rounded-lg border border-stone-200 px-3 py-2 text-center text-xs outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                        placeholder={treatingDoctorSig?.doctor_name || 'Nhập họ tên Thầy thuốc...'}
+                        className="w-full max-w-[280px] rounded-lg border border-stone-200 px-3 py-2 text-center text-xs outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
                       />
                     </div>
                   </div>

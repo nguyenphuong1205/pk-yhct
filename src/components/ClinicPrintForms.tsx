@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import QRCode from 'qrcode'
 import { formatDate } from '../lib/format'
 import { numberToVietnameseWords } from '../lib/invoiceUtils'
+import { findMatchingSignature, useDoctorSignatures } from '../lib/signatureUtils'
 import {
   buildVietQrPayload,
   resolveBankBin,
@@ -142,6 +143,7 @@ function VectorQrCode({ value, size = 104 }: { value: string; size?: number }) {
  * Mẫu 1 (Image 2): PHIẾU CHỈ ĐỊNH THỦ THUẬT (Khổ A5 dọc, Times New Roman, không có QR)
  */
 export function IndicationSlipPrint({ record, clinic, profile }: PrintProps) {
+  const signatures = useDoctorSignatures(clinic?.id)
   const visitDate = new Date(record.visit_date)
   const day = String(visitDate.getDate()).padStart(2, '0')
   const month = String(visitDate.getMonth() + 1).padStart(2, '0')
@@ -223,6 +225,13 @@ export function IndicationSlipPrint({ record, clinic, profile }: PrintProps) {
   }
 
   const grandTotal = rows.reduce((sum, r) => sum + r.total, 0)
+  const doctorDisplayName = record.doctor_name?.trim() || profile?.full_name || ''
+  const doctorSignature = findMatchingSignature(signatures, {
+    name: doctorDisplayName,
+    profileId: profile?.id,
+    allowDefaultWhenBlank: true,
+  })
+  const printedDoctorName = doctorDisplayName || doctorSignature?.doctor_name || ''
 
   return (
     <div className="print-doc">
@@ -359,6 +368,16 @@ export function IndicationSlipPrint({ record, clinic, profile }: PrintProps) {
           </p>
           <p className="mt-1 font-bold">Bác sĩ điều trị</p>
           <p className="text-[11px] italic">(Ký, họ tên)</p>
+          <div className="print-signature-slot">
+            {doctorSignature && (
+              <img
+                src={doctorSignature.signature_data_url}
+                alt={`Chữ ký ${printedDoctorName}`}
+                className="print-signature-img"
+              />
+            )}
+          </div>
+          {printedDoctorName && <p className="font-bold">{printedDoctorName}</p>}
         </div>
       </div>
     </div>
@@ -376,6 +395,7 @@ export function PaymentReceiptPrint({
   bankAccount,
   bankName,
 }: PrintProps) {
+  const signatures = useDoctorSignatures(clinic?.id)
   const visitDate = new Date(record.visit_date)
   const day = String(visitDate.getDate()).padStart(2, '0')
   const month = String(visitDate.getMonth() + 1).padStart(2, '0')
@@ -471,6 +491,13 @@ export function PaymentReceiptPrint({
         })
       : null
   const qrPayload = isPaid ? lookupUrl : vietQrPayload
+  const cashierName = profile?.full_name?.trim() || record.doctor_name?.trim() || ''
+  const cashierSignature = findMatchingSignature(signatures, {
+    name: cashierName,
+    profileId: profile?.id,
+    allowDefaultWhenBlank: true,
+  })
+  const printedCashierName = cashierName || cashierSignature?.doctor_name || ''
 
   return (
     <div className="print-doc">
@@ -577,7 +604,16 @@ export function PaymentReceiptPrint({
             Ngày {day} tháng {month} năm {year}
           </p>
           <p className="mt-0.5">Người thu tiền</p>
-          <p className="mt-14 font-bold">{profile?.full_name || ''}</p>
+          <div className="print-signature-slot">
+            {cashierSignature && (
+              <img
+                src={cashierSignature.signature_data_url}
+                alt={`Chữ ký ${printedCashierName}`}
+                className="print-signature-img"
+              />
+            )}
+          </div>
+          <p className="font-bold">{printedCashierName}</p>
         </div>
       </div>
     </div>

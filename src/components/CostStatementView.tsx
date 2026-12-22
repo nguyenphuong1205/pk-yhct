@@ -4,6 +4,7 @@ import { Printer } from 'lucide-react'
 import { formatDate } from '../lib/format'
 import { numberToVietnameseWords } from '../lib/invoiceUtils'
 import { usePrintPortal } from '../lib/printHelper'
+import { findMatchingSignature, useDoctorSignatures } from '../lib/signatureUtils'
 import type { DiagnosisEntry } from './ClinicWorkbenchModals'
 import type {
   Clinic,
@@ -302,6 +303,19 @@ export function CostStatementDocument({
   const signMonth = String(signDateObj.getMonth() + 1).padStart(2, '0')
   const signYear = signDateObj.getFullYear()
 
+  const signatures = useDoctorSignatures(clinic?.id)
+  const preparerName = profile?.full_name?.trim() || lastEp?.doctor_name?.trim() || ''
+  const preparerSignature = findMatchingSignature(signatures, {
+    name: preparerName,
+    profileId: profile?.id,
+    allowDefaultWhenBlank: true,
+  })
+  const printedPreparerName = preparerName || preparerSignature?.doctor_name || ''
+  const accountantSignature = findMatchingSignature(signatures, {
+    titleKeyword: 'ke toan',
+    allowDefaultWhenBlank: false,
+  })
+
   return (
     <div className="print-doc-lg flex min-h-[270mm] flex-col justify-between">
       <div>
@@ -435,6 +449,16 @@ export function CostStatementDocument({
           <div className="pt-5">
             <p className="font-bold uppercase">NGƯỜI LẬP BẢNG KÊ</p>
             <p className="italic">(Ký, ghi rõ họ tên)</p>
+            <div className="print-signature-slot">
+              {preparerSignature && (
+                <img
+                  src={preparerSignature.signature_data_url}
+                  alt={`Chữ ký ${printedPreparerName}`}
+                  className="print-signature-img"
+                />
+              )}
+            </div>
+            {printedPreparerName && <p className="font-bold">{printedPreparerName}</p>}
           </div>
           <div className="pt-5">
             <p className="font-bold uppercase">XÁC NHẬN CỦA NGƯỜI BỆNH</p>
@@ -449,6 +473,18 @@ export function CostStatementDocument({
             </p>
             <p className="mt-0.5 font-bold uppercase">KẾ TOÁN VIỆN PHÍ</p>
             <p className="italic">(Ký, ghi rõ họ tên)</p>
+            <div className="print-signature-slot">
+              {accountantSignature && (
+                <img
+                  src={accountantSignature.signature_data_url}
+                  alt={`Chữ ký ${accountantSignature.doctor_name}`}
+                  className="print-signature-img"
+                />
+              )}
+            </div>
+            {accountantSignature?.doctor_name && (
+              <p className="font-bold">{accountantSignature.doctor_name}</p>
+            )}
           </div>
         </div>
       </div>

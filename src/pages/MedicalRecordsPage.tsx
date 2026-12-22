@@ -29,6 +29,7 @@ import { IndicationSlipPrint, PaymentReceiptPrint } from '../components/ClinicPr
 import type { PrintableMedicalRecord } from '../components/ClinicPrintForms'
 import { TreatmentSheetPrint } from '../components/OutpatientChartPrint'
 import { usePrintPortal } from '../lib/printHelper'
+import { syncNationalPrescriptionForRecord } from '../lib/nationalPrescriptionUtils'
 
 const OutpatientChartModal = lazy(() =>
   import('../components/OutpatientChartModal').then((m) => ({ default: m.OutpatientChartModal }))
@@ -1379,7 +1380,9 @@ export function MedicalRecordsPage({
     if (recordTotal <= 0) {
       setPaymentModalOpen(false)
       await loadData()
-      onNotify('Đã xác nhận thu phí (Tổng tiền 0 đ — không tạo Hóa đơn điện tử).')
+      onNotify(
+        'Đã xác nhận thu phí (Tổng tiền 0 đ — không tạo Hóa đơn điện tử & Đơn thuốc quốc gia).'
+      )
       return
     }
 
@@ -1593,14 +1596,91 @@ export function MedicalRecordsPage({
       return
     }
 
+    // Auto-create / sync National e-Prescription ONLY after Thu phí AND when total medicine cost > 0
+    let rxSyncStatus: 'created' | 'updated' | 'deleted' | 'skipped' = 'skipped'
+    const rxHerbItems = activeRecord.prescription_items ?? []
+    const rxPillItems = activeRecord.pill_prescription_items ?? []
+    const rxDosageDays = Number(activeRecord.dosage_days) || 0
+    const rxHerbTotal =
+      rxHerbItems.length > 0 && rxDosageDays > 0
+        ? rxDosageDays *
+          Math.round(
+            rxHerbItems.reduce(
+              (sum, h) => sum + Number(h.dosage_grams || 0) * Number(h.unit_price || 0),
+              0
+            )
+          )
+        : 0
+    const rxPillTotal = rxPillItems.reduce((sum, p) => {
+      const parsedQty = parseFloat(p.quantity)
+      const qty = Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 1
+      return sum + qty * Math.max(0, Number(p.unit_price) || 0)
+    }, 0)
+    const medicineTotal = rxHerbTotal + rxPillTotal
+
+    if ((rxHerbItems.length > 0 || rxPillItems.length > 0) && medicineTotal > 0) {
+      const patForRx =
+        selectedPatient ?? patients.find((p) => p.id === activeRecord.patient_id) ?? null
+      if (patForRx) {
+        try {
+          const diagCodes = Array.from(
+            new Set(
+              draftDiagnoses.flatMap((d) => [d.icdCode, d.yhctCode]).filter(Boolean)
+            )
+          ).join('; ')
+          const diagText = serializeDiagnosesToText(draftDiagnoses) || null
+          const parsedWeight = parseFloat(draftVitals.weight)
+          rxSyncStatus = await syncNationalPrescriptionForRecord({
+            userId: user.id,
+            medicalRecordId: activeRecord.id,
+            patient: patForRx,
+            clinic,
+            doctorName: activeRecord.doctor_name || doctorDisplayName,
+            weight: Number.isFinite(parsedWeight) && parsedWeight > 0 ? parsedWeight : null,
+            diagnosisCode: diagCodes || null,
+            diagnosisName: diagText,
+            formulaName: activeRecord.formula_name || null,
+            dosageDays: rxDosageDays,
+            usageInstructions: activeRecord.usage_instructions || null,
+            otherNotes: draftOtherOrders.trim() || null,
+            prescribedAt: activeRecord.visit_date || new Date().toISOString(),
+            herbItems: rxHerbItems.map((h) => ({
+              herb_name: h.herb_name,
+              dosage_grams: Number(h.dosage_grams) || 1,
+              notes: h.notes,
+            })),
+            pillItems: rxPillItems.map((p) => ({
+              medicine_name: p.medicine_name,
+              quantity: p.quantity,
+              usage_instructions: p.usage_instructions,
+            })),
+          })
+        } catch (rxErr) {
+          setPaymentModalOpen(false)
+          await loadData()
+          onNotify(
+            `Đã thu phí & tạo HĐĐT, nhưng chưa tạo được Đơn thuốc quốc gia: ${formatErrorMessage(rxErr, 'Lỗi hệ thống')}`,
+            'error'
+          )
+          return
+        }
+      }
+    }
+
     setPaymentModalOpen(false)
     await loadData()
+    const rxSuffix =
+      rxSyncStatus === 'created'
+        ? ' và tạo Đơn thuốc quốc gia (Chờ liên thông)'
+        : rxSyncStatus === 'updated'
+          ? ' và cập nhật Đơn thuốc quốc gia (Chờ liên thông)'
+          : ''
     onNotify(
       skippedZeroInvoice
-        ? 'Đã xác nhận thu phí (Tổng tiền 0 đ — không tạo Hóa đơn điện tử).'
+        ? 'Đã xác nhận thu phí (Tổng tiền 0 đ — không tạo Hóa đơn điện tử & Đơn thuốc quốc gia).'
         : invoiceCreated
-          ? 'Đã xác nhận thu phí và tạo Hóa đơn điện tử (Chờ xuất)!'
-          : 'Đã xác nhận thu phí và cập nhật Hóa đơn điện tử (Chờ xuất)!'
+          ? `Đã xác nhận thu phí, tạo Hóa đơn điện tử (Chờ xuất)${rxSuffix}!`
+          : `Đã xác nhận thu phí, cập nhật Hóa đơn điện tử (Chờ xuất)${rxSuffix}!`
     )
   }
 

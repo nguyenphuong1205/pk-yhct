@@ -1424,6 +1424,262 @@ export type Database = {
           },
         ]
       }
+      national_prescriptions: {
+        Row: {
+          advice: string | null
+          cancel_reason: string | null
+          clinic_id: number
+          created_at: string
+          diagnosis_code: string | null
+          diagnosis_name: string | null
+          doctor_code: string | null
+          doctor_name: string | null
+          dosage_days: number
+          facility_address: string | null
+          facility_code: string | null
+          facility_name: string
+          facility_phone: string | null
+          follow_up_date: string | null
+          formula_name: string | null
+          guardian_info: string | null
+          id: number
+          medical_record_id: number | null
+          patient_address: string | null
+          patient_bhyt: string | null
+          patient_cccd: string | null
+          patient_dob: string | null
+          patient_gender: string | null
+          patient_id: number
+          patient_name: string
+          patient_phone: string | null
+          patient_weight: number | null
+          prescribed_at: string
+          prescription_code: string
+          prescription_type: string
+          status: string
+          synced_at: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          advice?: string | null
+          cancel_reason?: string | null
+          clinic_id?: number
+          created_at?: string
+          diagnosis_code?: string | null
+          diagnosis_name?: string | null
+          doctor_code?: string | null
+          doctor_name?: string | null
+          dosage_days?: number
+          facility_address?: string | null
+          facility_code?: string | null
+          facility_name: string
+          facility_phone?: string | null
+          follow_up_date?: string | null
+          formula_name?: string | null
+          guardian_info?: string | null
+          id?: never
+          medical_record_id?: number | null
+          patient_address?: string | null
+          patient_bhyt?: string | null
+          patient_cccd?: string | null
+          patient_dob?: string | null
+          patient_gender?: string | null
+          patient_id: number
+          patient_name: string
+          patient_phone?: string | null
+          patient_weight?: number | null
+          prescribed_at?: string
+          prescription_code: string
+          prescription_type?: string
+          status?: string
+          synced_at?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Update: {
+          advice?: string | null
+          cancel_reason?: string | null
+          clinic_id?: number
+          created_at?: string
+          diagnosis_code?: string | null
+          diagnosis_name?: string | null
+          doctor_code?: string | null
+          doctor_name?: string | null
+          dosage_days?: number
+          facility_address?: string | null
+          facility_code?: string | null
+          facility_name?: string
+          facility_phone?: string | null
+          follow_up_date?: string | null
+          formula_name?: string | null
+          guardian_info?: string | null
+          id?: never
+          medical_record_id?: number | null
+          patient_address?: string | null
+          patient_bhyt?: string | null
+          patient_cccd?: string | null
+          patient_dob?: string | null
+          patient_gender?: string | null
+          patient_id?: number
+          patient_name?: string
+          patient_phone?: string | null
+          patient_weight?: number | null
+          prescribed_at?: string
+          prescription_code?: string
+          prescription_type?: string
+          status?: string
+          synced_at?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'national_prescriptions_clinic_id_fkey'
+            columns: ['clinic_id']
+            isOneToOne: false
+            referencedRelation: 'clinics'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'national_prescriptions_patient_id_fkey'
+            columns: ['patient_id']
+            isOneToOne: false
+            referencedRelation: 'patients'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'national_prescriptions_medical_record_id_fkey'
+            columns: ['medical_record_id']
+            isOneToOne: false
+            referencedRelation: 'medical_records'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      national_prescription_items: {
+        Row: {
+          clinic_id: number
+          created_at: string
+          dosage_per_day: number | null
+          id: number
+          item_type: string
+          line_no: number
+          medicine_code: string | null
+          medicine_name: string
+          prescription_id: number
+          quantity: number
+          unit: string
+          usage_instructions: string | null
+          user_id: string
+        }
+        Insert: {
+          clinic_id?: number
+          created_at?: string
+          dosage_per_day?: number | null
+          id?: never
+          item_type?: string
+          line_no?: number
+          medicine_code?: string | null
+          medicine_name: string
+          prescription_id: number
+          quantity?: number
+          unit?: string
+          usage_instructions?: string | null
+          user_id?: string
+        }
+        Update: {
+          clinic_id?: number
+          created_at?: string
+          dosage_per_day?: number | null
+          id?: never
+          item_type?: string
+          line_no?: number
+          medicine_code?: string | null
+          medicine_name?: string
+          prescription_id?: number
+          quantity?: number
+          unit?: string
+          usage_instructions?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'national_prescription_items_clinic_id_fkey'
+            columns: ['clinic_id']
+            isOneToOne: false
+            referencedRelation: 'clinics'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'national_prescription_items_prescription_id_fkey'
+            columns: ['prescription_id']
+            isOneToOne: false
+            referencedRelation: 'national_prescriptions'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      doctor_signatures: {
+        Row: {
+          clinic_id: number
+          created_at: string
+          doctor_name: string
+          id: number
+          is_active: boolean
+          is_default: boolean
+          notes: string | null
+          profile_id: string | null
+          signature_data_url: string
+          title: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          clinic_id?: number
+          created_at?: string
+          doctor_name: string
+          id?: never
+          is_active?: boolean
+          is_default?: boolean
+          notes?: string | null
+          profile_id?: string | null
+          signature_data_url: string
+          title?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Update: {
+          clinic_id?: number
+          created_at?: string
+          doctor_name?: string
+          id?: never
+          is_active?: boolean
+          is_default?: boolean
+          notes?: string | null
+          profile_id?: string | null
+          signature_data_url?: string
+          title?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'doctor_signatures_clinic_id_fkey'
+            columns: ['clinic_id']
+            isOneToOne: false
+            referencedRelation: 'clinics'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'doctor_signatures_profile_id_fkey'
+            columns: ['profile_id']
+            isOneToOne: false
+            referencedRelation: 'profiles'
+            referencedColumns: ['id']
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -1495,3 +1751,7 @@ export type ChartDisease = Database['public']['Tables']['chart_diseases']['Row']
 export type TreatmentSheet = Database['public']['Tables']['treatment_sheets']['Row']
 export type HerbalFormula = Database['public']['Tables']['herbal_formulas']['Row']
 export type HerbalFormulaItem = Database['public']['Tables']['herbal_formula_items']['Row']
+export type NationalPrescription = Database['public']['Tables']['national_prescriptions']['Row']
+export type NationalPrescriptionItem =
+  Database['public']['Tables']['national_prescription_items']['Row']
+export type DoctorSignature = Database['public']['Tables']['doctor_signatures']['Row']
