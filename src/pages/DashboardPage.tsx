@@ -5,6 +5,7 @@ import {
   ClipboardList,
   Database,
   Leaf,
+  PackageMinus,
   Sparkles,
   Stethoscope,
   UserPlus,
@@ -46,6 +47,7 @@ interface OverdueDossierItem {
 interface DashboardPageProps {
   onNavigate: (nav: NavKey) => void
   onOpenPatientInClinic: (patientId: number) => void
+  onOpenSupplyExport: () => void
   onNotify: (message: string, type?: 'success' | 'error') => void
 }
 
@@ -60,6 +62,7 @@ const STATUS_BADGE: Record<string, string> = {
 export function DashboardPage({
   onNavigate,
   onOpenPatientInClinic,
+  onOpenSupplyExport,
   onNotify,
 }: DashboardPageProps) {
   const { user, profile, isManager } = useAuth()
@@ -312,6 +315,15 @@ export function DashboardPage({
             <Stethoscope className="h-4 w-4" />
             Phòng khám
           </button>
+          <button
+            type="button"
+            onClick={onOpenSupplyExport}
+            title="Mở nhanh xuất kho Vật tư y tế"
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-950/30 px-4 py-2.5 text-sm font-semibold text-white ring-1 ring-white/25 transition hover:bg-emerald-950/45"
+          >
+            <PackageMinus className="h-4 w-4" />
+            Xuất kho
+          </button>
         </div>
       </div>
 
@@ -529,13 +541,22 @@ export function DashboardPage({
               <h3 className="text-base font-bold text-stone-900">Cảnh báo tồn kho thuốc</h3>
               <p className="text-xs text-stone-500">Thuốc thang &amp; thuốc thành phẩm dưới định mức</p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('herbs')}
-              className="text-xs font-semibold text-emerald-700 hover:underline"
-            >
-              Nhập kho
-            </button>
+            <div className="flex shrink-0 items-center gap-3">
+              <button
+                type="button"
+                onClick={onOpenSupplyExport}
+                className="text-xs font-semibold text-amber-700 hover:underline"
+              >
+                Xuất kho
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('herbs')}
+                className="text-xs font-semibold text-emerald-700 hover:underline"
+              >
+                Nhập kho
+              </button>
+            </div>
           </div>
 
           {loading ? (

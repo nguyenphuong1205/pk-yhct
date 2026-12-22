@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, MapPin, Search, X } from 'lucide-react'
 import { compareVi } from '../lib/format'
 
-interface ProvinceEntry {
+export interface ProvinceEntry {
   code: number
   name: string
   wards: string[]
@@ -11,7 +11,7 @@ interface ProvinceEntry {
 let cachedProvinces: ProvinceEntry[] | null = null
 let pendingFetch: Promise<ProvinceEntry[]> | null = null
 
-async function loadVietnamAddresses(): Promise<ProvinceEntry[]> {
+export async function loadVietnamAddresses(): Promise<ProvinceEntry[]> {
   if (cachedProvinces) return cachedProvinces
   if (!pendingFetch) {
     pendingFetch = fetch('/vn-addresses-v2.json')
@@ -132,7 +132,7 @@ interface SearchableComboProps {
   loading?: boolean
 }
 
-function SearchableCombo({
+export function SearchableCombo({
   label,
   options,
   value,

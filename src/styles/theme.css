@@ -1,0 +1,22 @@
+@theme {
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-print: "Times New Roman", Times, serif;
+}
+
+:root {
+  --print-font-family: "Times New Roman", Times, serif;
+  --print-text-color: #000000;
+  --print-border-color: #000000;
+  --print-dotted-line-color: #555555;
+  --invoice-frame-border: #5aa3c8;
+  --invoice-stripe-light: #e0f2fe;
+  --invoice-stripe-dark: #bae6fd;
+  --invoice-brand-green: #007a3d;
+  --invoice-accent-red: #dc2626;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+  }
+}

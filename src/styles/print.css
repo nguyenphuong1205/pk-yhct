@@ -1,0 +1,167 @@
+/* ============================================================================
+ * Print Portal & Page Setup (A4 / A5)
+ * ============================================================================ */
+.print-prescription-portal {
+  display: none;
+}
+
+@page prescription-a5 {
+  size: A5 portrait;
+  margin: 0;
+}
+
+@page invoice-a4 {
+  size: A4 portrait;
+  margin: 0;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  body.printing-prescription > #root {
+    display: none !important;
+  }
+
+  body.printing-prescription > .print-prescription-portal {
+    display: block !important;
+    background: #ffffff !important;
+    color: #1c1917 !important;
+    margin: 0 !important;
+    padding: 10mm !important;
+    box-sizing: border-box !important;
+  }
+
+  body.printing-prescription > .print-prescription-portal.print-a5-sheet {
+    page: prescription-a5;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  body.printing-prescription > .print-prescription-portal.print-a4-sheet {
+    page: invoice-a4;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+}
+
+/* ============================================================================
+ * Shared Medical Form Print Typography & Primitives (MS: 19/BV-01, 01/KBCB, A5)
+ * ============================================================================ */
+.print-doc {
+  background-color: #ffffff;
+  color: var(--print-text-color);
+  font-family: var(--print-font-family);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.print-doc-lg {
+  background-color: #ffffff;
+  color: var(--print-text-color);
+  font-family: var(--print-font-family);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.print-checkbox {
+  display: inline-flex;
+  height: 13px;
+  width: 13px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--print-border-color);
+  vertical-align: middle;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.print-digit-box {
+  display: inline-flex;
+  height: 15px;
+  width: 14px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--print-border-color);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.print-digit-box + .print-digit-box {
+  margin-left: -1px;
+}
+
+.print-code-box {
+  display: inline-flex;
+  height: 18px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--print-border-color);
+  padding: 0 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.print-dotted-line {
+  min-width: 24px;
+  flex: 1 1 0%;
+  border-bottom: 1px dotted var(--print-border-color);
+  padding: 0 4px;
+}
+
+.print-dotted-block {
+  white-space: pre-line;
+  font-size: 12px;
+  line-height: 1.6;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 18px,
+    var(--print-dotted-line-color) 18px,
+    var(--print-dotted-line-color) 19px
+  );
+}
+
+/* ============================================================================
+ * Electronic Invoice (M-INVOICE) Ornamental Frame
+ * ============================================================================ */
+.print-invoice-frame {
+  position: relative;
+  margin-left: auto;
+  margin-right: auto;
+  max-width: 210mm;
+  padding: 10px;
+  border: 2px solid var(--invoice-frame-border);
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--invoice-stripe-light) 0px,
+    var(--invoice-stripe-light) 4px,
+    var(--invoice-stripe-dark) 4px,
+    var(--invoice-stripe-dark) 8px
+  );
+}
+
+.print-invoice-inner {
+  position: relative;
+  min-height: 268mm;
+  border: 1px solid var(--invoice-frame-border);
+  background-color: #ffffff;
+  padding: 16px 20px;
+}
+
+@media print {
+  .print-invoice-frame {
+    max-width: none;
+    padding: 8px;
+  }
+
+  .print-invoice-inner {
+    min-height: 272mm;
+  }
+}

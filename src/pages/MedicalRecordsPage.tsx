@@ -28,6 +28,7 @@ import { Modal } from '../components/Modal'
 import { IndicationSlipPrint, PaymentReceiptPrint } from '../components/ClinicPrintForms'
 import type { PrintableMedicalRecord } from '../components/ClinicPrintForms'
 import { TreatmentSheetPrint } from '../components/OutpatientChartPrint'
+import { usePrintPortal } from '../lib/printHelper'
 
 const OutpatientChartModal = lazy(() =>
   import('../components/OutpatientChartModal').then((m) => ({ default: m.OutpatientChartModal }))
@@ -95,6 +96,7 @@ interface MedicalRecordsPageProps {
   onClearPrefill: () => void
   initialPatientId?: number | null
   initialChartId?: number | null
+  initialRecordId?: number | null
   onClearInitialPatient?: () => void
   onIssueInvoice?: (medicalRecordId: number) => void
   onNotify: (message: string, type?: 'success' | 'error') => void
@@ -142,6 +144,7 @@ export function MedicalRecordsPage({
   onClearPrefill,
   initialPatientId,
   initialChartId,
+  initialRecordId,
   onClearInitialPatient,
   onIssueInvoice,
   onNotify,
@@ -178,6 +181,7 @@ export function MedicalRecordsPage({
   const [pendingOpenTarget, setPendingOpenTarget] = useState<{
     patientId: number
     chartId?: number | null
+    recordId?: number | null
   } | null>(null)
   const [activeRecordId, setActiveRecordId] = useState<number | null>(null)
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>('treatment_sheet')
@@ -590,14 +594,20 @@ export function MedicalRecordsPage({
 
   useEffect(() => {
     if (initialPatientId != null) {
-      setPendingOpenTarget({ patientId: initialPatientId, chartId: initialChartId ?? null })
+      setPendingOpenTarget({
+        patientId: initialPatientId,
+        chartId: initialChartId ?? null,
+        recordId: initialRecordId ?? null,
+      })
       onClearInitialPatient?.()
     }
-  }, [initialPatientId, initialChartId, onClearInitialPatient])
+  }, [initialPatientId, initialChartId, initialRecordId, onClearInitialPatient])
 
   useEffect(() => {
     if (!pendingOpenTarget || loading) return
-    const { patientId, chartId } = pendingOpenTarget
+    const { patientId, chartId, recordId } = pendingOpenTarget
+    const exactRecordMatch =
+      recordId != null ? records.find((r) => r.id === recordId) : undefined
     const exactChartMatch =
       chartId != null
         ? records.find((r) => r.treatment_sheets?.chart_id === chartId)
@@ -606,7 +616,10 @@ export function MedicalRecordsPage({
       (r) => r.patient_id === patientId && r.exam_status !== 'Hoàn tất'
     )
     const fallbackMatch =
-      exactChartMatch ?? openMatch ?? records.find((r) => r.patient_id === patientId)
+      exactRecordMatch ??
+      exactChartMatch ??
+      openMatch ??
+      records.find((r) => r.patient_id === patientId)
     if (fallbackMatch) {
       setSelectedDossierKey(getDossierKey(fallbackMatch))
       setActiveRecordId(fallbackMatch.id)
@@ -616,36 +629,13 @@ export function MedicalRecordsPage({
   }, [pendingOpenTarget, loading, records])
 
   // Print portal effect (A5 Phiếu chỉ định / Phiếu thanh toán, A4 Phiếu điều trị)
-  useEffect(() => {
-    if (!printJob) return
-    document.body.classList.add('printing-prescription')
-
-    const pageStyle = document.createElement('style')
-    pageStyle.id = 'dynamic-print-page-size'
-    pageStyle.textContent =
-      printJob.type === 'treatment_sheet'
-        ? '@page { size: A4 portrait; margin: 0; }'
-        : '@page { size: A5 portrait; margin: 0; }'
-    document.head.appendChild(pageStyle)
-
-    const cleanup = () => {
-      document.body.classList.remove('printing-prescription')
-      pageStyle.remove()
-    }
-
-    const handleAfterPrint = () => {
-      cleanup()
-      setPrintJob(null)
-    }
-
-    window.addEventListener('afterprint', handleAfterPrint)
-    const timer = window.setTimeout(() => window.print(), 100)
-    return () => {
-      window.clearTimeout(timer)
-      window.removeEventListener('afterprint', handleAfterPrint)
-      cleanup()
-    }
-  }, [printJob])
+  const handlePrintDone = useCallback(() => setPrintJob(null), [])
+  usePrintPortal(
+    Boolean(printJob),
+    printJob?.type === 'treatment_sheet' ? 'A4' : 'A5',
+    handlePrintDone,
+    100
+  )
 
   // Build Left Queue (`DS KHÁM`) grouped by Dossier (treatment_sheet_id) for the selected date & room
   const queuePatients = useMemo(() => {
@@ -956,6 +946,7 @@ export function MedicalRecordsPage({
           treatment_name: catalogItem ? catalogItem.name : r.treatment_name.trim(),
           sessions: Math.max(1, Number(r.sessions) || 1),
           unit_price: lockedPrice,
+          notes: r.notes.trim() || null,
         }
       })
 
@@ -1384,8 +1375,17 @@ export function MedicalRecordsPage({
       return
     }
 
+    const recordTotal = Math.max(0, Number(activeRecord.total_amount) || 0)
+    if (recordTotal <= 0) {
+      setPaymentModalOpen(false)
+      await loadData()
+      onNotify('Đã xác nhận thu phí (Tổng tiền 0 đ — không tạo Hóa đơn điện tử).')
+      return
+    }
+
     // Auto-create (or sync existing 'Chờ xuất') e-Invoice for this medical_record
     let invoiceCreated = false
+    let skippedZeroInvoice = false
     try {
       const { data: existingInv } = await supabase
         .from('invoices')
@@ -1498,86 +1498,90 @@ export function MedicalRecordsPage({
       const vatAmount = computedItems.reduce((s, l) => s + l.vat_amount, 0)
       const totalAmount = computedItems.reduce((s, l) => s + l.line_total, 0)
 
-      const buyerPat = selectedPatient ?? activeRecord.patients
-      const buyerName = (buyerPat?.full_name || 'KHÁCH LẺ').trim().toUpperCase()
-      const buyerCompany = buyerPat?.company_name?.trim() || null
-      const buyerTaxCode = buyerPat?.tax_code?.trim() || null
-      const buyerCccd = selectedPatient?.cccd?.trim() || null
-      const buyerAddress =
-        buyerPat?.company_address?.trim() || buyerPat?.address?.trim() || null
-      const buyerPhone = buyerPat?.phone?.trim() || null
-      const diagText = draftPayload.tcm_diagnosis
+      if (totalAmount <= 0) {
+        skippedZeroInvoice = true
+      } else {
+        const buyerPat = selectedPatient ?? activeRecord.patients
+        const buyerName = (buyerPat?.full_name || 'KHÁCH LẺ').trim().toUpperCase()
+        const buyerCompany = buyerPat?.company_name?.trim() || null
+        const buyerTaxCode = buyerPat?.tax_code?.trim() || null
+        const buyerCccd = selectedPatient?.cccd?.trim() || null
+        const buyerAddress =
+          buyerPat?.company_address?.trim() || buyerPat?.address?.trim() || null
+        const buyerPhone = buyerPat?.phone?.trim() || null
+        const diagText = draftPayload.tcm_diagnosis
 
-      if (!existingInv) {
-        const tempInvoiceNumber = `CX-${activeRecord.id}-${Date.now().toString().slice(-4)}`
-        const { data: insertedInv, error: invErr } = await supabase
-          .from('invoices')
-          .insert({
-            user_id: user.id,
-            patient_id: activeRecord.patient_id,
-            medical_record_id: activeRecord.id,
-            invoice_type: invType,
-            invoice_series: invSeries,
-            invoice_number: tempInvoiceNumber,
-            status: 'Chờ xuất',
-            lookup_code: generateLookupCode(),
-            provider: invoiceSettings?.provider || 'internal',
-            provider_sync_status: 'Nội bộ',
-            seller_name:
-              invoiceSettings?.seller_name ||
-              clinic?.name ||
-              'Phòng chẩn trị YHCT Minh Quân',
-            seller_tax_code: invoiceSettings?.seller_tax_code || null,
-            seller_address: invoiceSettings?.seller_address || clinic?.address || null,
-            seller_phone: invoiceSettings?.seller_phone || clinic?.phone || null,
-            seller_bank_account: invoiceSettings?.bank_account || null,
-            seller_bank_name: invoiceSettings?.bank_name || null,
-            buyer_name: buyerName,
-            buyer_company: buyerCompany,
-            buyer_tax_code: buyerTaxCode,
-            buyer_cccd: buyerCccd,
-            buyer_address: buyerAddress,
-            buyer_phone: buyerPhone,
-            buyer_email: null,
-            payment_method: invPaymentMethod,
-            subtotal,
-            vat_amount: vatAmount,
-            total_amount: totalAmount,
-            notes: diagText ? `Chẩn đoán: ${diagText}` : null,
-          })
-          .select('id')
-          .single()
-        if (invErr || !insertedInv) throw invErr
+        if (!existingInv) {
+          const tempInvoiceNumber = `CX-${activeRecord.id}-${Date.now().toString().slice(-4)}`
+          const { data: insertedInv, error: invErr } = await supabase
+            .from('invoices')
+            .insert({
+              user_id: user.id,
+              patient_id: activeRecord.patient_id,
+              medical_record_id: activeRecord.id,
+              invoice_type: invType,
+              invoice_series: invSeries,
+              invoice_number: tempInvoiceNumber,
+              status: 'Chờ xuất',
+              lookup_code: generateLookupCode(),
+              provider: invoiceSettings?.provider || 'internal',
+              provider_sync_status: 'Nội bộ',
+              seller_name:
+                invoiceSettings?.seller_name ||
+                clinic?.name ||
+                'Phòng chẩn trị YHCT Minh Quân',
+              seller_tax_code: invoiceSettings?.seller_tax_code || null,
+              seller_address: invoiceSettings?.seller_address || clinic?.address || null,
+              seller_phone: invoiceSettings?.seller_phone || clinic?.phone || null,
+              seller_bank_account: invoiceSettings?.bank_account || null,
+              seller_bank_name: invoiceSettings?.bank_name || null,
+              buyer_name: buyerName,
+              buyer_company: buyerCompany,
+              buyer_tax_code: buyerTaxCode,
+              buyer_cccd: buyerCccd,
+              buyer_address: buyerAddress,
+              buyer_phone: buyerPhone,
+              buyer_email: null,
+              payment_method: invPaymentMethod,
+              subtotal,
+              vat_amount: vatAmount,
+              total_amount: totalAmount,
+              notes: diagText ? `Chẩn đoán: ${diagText}` : null,
+            })
+            .select('id')
+            .single()
+          if (invErr || !insertedInv) throw invErr
 
-        const { error: itemsErr } = await supabase.from('invoice_items').insert(
-          computedItems.map((item) => ({
-            ...item,
-            user_id: user.id,
-            invoice_id: insertedInv.id,
-          }))
-        )
-        if (itemsErr) throw itemsErr
-        invoiceCreated = true
-      } else if (existingInv.status === 'Chờ xuất') {
-        await supabase
-          .from('invoices')
-          .update({
-            status: 'Chờ xuất',
-            payment_method: invPaymentMethod,
-            subtotal,
-            vat_amount: vatAmount,
-            total_amount: totalAmount,
-            notes: diagText ? `Chẩn đoán: ${diagText}` : null,
-          })
-          .eq('id', existingInv.id)
-        await supabase.from('invoice_items').delete().eq('invoice_id', existingInv.id)
-        await supabase.from('invoice_items').insert(
-          computedItems.map((item) => ({
-            ...item,
-            user_id: user.id,
-            invoice_id: existingInv.id,
-          }))
-        )
+          const { error: itemsErr } = await supabase.from('invoice_items').insert(
+            computedItems.map((item) => ({
+              ...item,
+              user_id: user.id,
+              invoice_id: insertedInv.id,
+            }))
+          )
+          if (itemsErr) throw itemsErr
+          invoiceCreated = true
+        } else if (existingInv.status === 'Chờ xuất') {
+          await supabase
+            .from('invoices')
+            .update({
+              status: 'Chờ xuất',
+              payment_method: invPaymentMethod,
+              subtotal,
+              vat_amount: vatAmount,
+              total_amount: totalAmount,
+              notes: diagText ? `Chẩn đoán: ${diagText}` : null,
+            })
+            .eq('id', existingInv.id)
+          await supabase.from('invoice_items').delete().eq('invoice_id', existingInv.id)
+          await supabase.from('invoice_items').insert(
+            computedItems.map((item) => ({
+              ...item,
+              user_id: user.id,
+              invoice_id: existingInv.id,
+            }))
+          )
+        }
       }
     } catch (invErr) {
       onNotify(
@@ -1592,9 +1596,11 @@ export function MedicalRecordsPage({
     setPaymentModalOpen(false)
     await loadData()
     onNotify(
-      invoiceCreated
-        ? 'Đã xác nhận thu phí và tạo Hóa đơn điện tử (Chờ xuất)!'
-        : 'Đã xác nhận thu phí và cập nhật Hóa đơn điện tử (Chờ xuất)!'
+      skippedZeroInvoice
+        ? 'Đã xác nhận thu phí (Tổng tiền 0 đ — không tạo Hóa đơn điện tử).'
+        : invoiceCreated
+          ? 'Đã xác nhận thu phí và tạo Hóa đơn điện tử (Chờ xuất)!'
+          : 'Đã xác nhận thu phí và cập nhật Hóa đơn điện tử (Chờ xuất)!'
     )
   }
 
@@ -2087,9 +2093,6 @@ export function MedicalRecordsPage({
                       </h2>
                       <span className="text-xs text-stone-500">
                         ({selectedPatient.gender} • {calculateAge(selectedPatient.date_of_birth)})
-                      </span>
-                      <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-teal-700 ring-1 ring-teal-200/80">
-                        {patientEpisodes.length > 1 ? 'Cũ' : 'Mới'}
                       </span>
                       {isLocked && (
                         <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800 ring-1 ring-amber-200">
@@ -2610,6 +2613,9 @@ export function MedicalRecordsPage({
                                     {activeRecord.record_treatments.map((rt) => (
                                       <li key={rt.id} className="text-stone-800">
                                         • <strong>{rt.treatment_name}</strong> ({rt.sessions} lần)
+                                        {rt.notes ? (
+                                          <span className="italic text-stone-500"> — {rt.notes}</span>
+                                        ) : null}
                                       </li>
                                     ))}
                                   </ul>
@@ -2964,6 +2970,7 @@ export function MedicalRecordsPage({
               treatment_name: rt.treatment_name,
               sessions: String(rt.sessions),
               unit_price: String(rt.unit_price),
+              notes: rt.notes || '',
             }))}
             locked={isLocked}
             saving={savingDraft}
@@ -3016,6 +3023,11 @@ export function MedicalRecordsPage({
                 <p className="mt-0.5 text-xs text-stone-600">
                   Trạng thái hiện tại: <strong>{activeRecord.payment_status}</strong>
                 </p>
+                {Number(activeRecord.total_amount) <= 0 && (
+                  <p className="mt-1.5 text-xs font-medium text-amber-700">
+                    Tổng tiền bằng 0 đ — xác nhận thanh toán sẽ không tạo Hóa đơn điện tử.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -3240,7 +3252,9 @@ export function MedicalRecordsPage({
                   const orderLines: string[] = []
                   if (ep.record_treatments.length > 0) {
                     for (const rt of ep.record_treatments) {
-                      orderLines.push(`- ${rt.treatment_name} (${rt.sessions} lần)`)
+                      orderLines.push(
+                        `- ${rt.treatment_name} (${rt.sessions} lần)${rt.notes ? ` — ${rt.notes}` : ''}`
+                      )
                     }
                   }
                   if (ep.prescription_items.length > 0) {

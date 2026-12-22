@@ -1,0 +1,44 @@
+@layer components {
+  /* Card & Section Containers */
+  .ui-card {
+    @apply rounded-2xl bg-white shadow-xs ring-1 ring-stone-200/80;
+  }
+
+  .ui-section {
+    @apply overflow-hidden rounded-2xl bg-white shadow-xs ring-1 ring-stone-200/80;
+  }
+
+  .ui-section-header {
+    @apply flex items-center gap-2 border-b border-stone-100 bg-stone-50/70 px-5 py-3;
+  }
+
+  .ui-section-header-brand {
+    @apply flex items-center gap-2.5 border-b border-stone-100 bg-emerald-50/60 px-5 py-3;
+  }
+
+  /* Form Controls */
+  .ui-label {
+    @apply mb-1 block text-xs font-medium text-stone-700;
+  }
+
+  .ui-input {
+    @apply w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm text-stone-900 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 disabled:cursor-not-allowed disabled:bg-stone-100 disabled:text-stone-500;
+  }
+
+  .ui-input-readonly {
+    @apply w-full cursor-not-allowed rounded-xl border border-stone-200 bg-stone-100 px-3 py-2 text-sm font-medium text-stone-600 outline-none;
+  }
+
+  .ui-select {
+    @apply w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 disabled:cursor-not-allowed disabled:bg-stone-100 disabled:text-stone-500;
+  }
+
+  /* Buttons */
+  .ui-btn-primary {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-5 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-60;
+  }
+
+  .ui-btn-secondary {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-white px-4 py-2 text-sm font-medium text-stone-700 transition hover:bg-stone-50 disabled:opacity-60;
+  }
+}

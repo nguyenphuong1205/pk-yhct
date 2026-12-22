@@ -198,14 +198,22 @@ export function createDefaultChartFormData(
   const houseNumber = (patient?.address_house_no ?? '').trim() || fallbackHouseNumber
   const hamletStreet = (patient?.address_street ?? '').trim()
   const wardCommune = (patient?.address_ward ?? '').trim() || fallbackWardCommune
+  const district = (patient?.address_district ?? '').trim()
   const province = (patient?.address_province ?? '').trim() || fallbackProvince
   const ethnicity = (patient?.ethnicity ?? '').trim() || 'Kinh'
-  const ethnicityCode = ethnicity.toLowerCase() === 'kinh' ? '01' : ''
+  const ethnicityCode =
+    (patient?.ethnicity_code ?? '').trim() || (ethnicity.toLowerCase() === 'kinh' ? '01' : '')
   const nationality = (patient?.nationality ?? '').trim() || 'Việt Nam'
   const nationalityCode =
-    nationality.toLowerCase() === 'việt nam' || nationality.toLowerCase() === 'viet nam'
+    (patient?.nationality_code ?? '').trim() ||
+    (nationality.toLowerCase() === 'việt nam' || nationality.toLowerCase() === 'viet nam'
       ? 'VN'
-      : ''
+      : '')
+  const rawCategory = (patient?.patient_category ?? '').trim()
+  const patientCategory: OutpatientChartFormData['patient_category'] =
+    rawCategory === '1' || rawCategory === '2' || rawCategory === '3' || rawCategory === '4'
+      ? rawCategory
+      : '2'
 
   return {
     managing_unit: 'SỞ Y TẾ TP. HỒ CHÍ MINH',
@@ -221,14 +229,17 @@ export function createDefaultChartFormData(
     house_number: houseNumber,
     hamlet_street: hamletStreet,
     ward_commune: wardCommune,
-    district: '',
+    district,
     province,
-    workplace: (patient?.company_name ?? '').trim() || (patient?.company_address ?? '').trim(),
-    patient_category: '2', // Thu phí
-    bhyt_number: '',
-    bhyt_valid_from: '',
-    relative_info: '',
-    relative_phone: '',
+    workplace:
+      (patient?.workplace ?? '').trim() ||
+      (patient?.company_name ?? '').trim() ||
+      (patient?.company_address ?? '').trim(),
+    patient_category: patientCategory,
+    bhyt_number: (patient?.bhyt_number ?? '').trim(),
+    bhyt_valid_from: (patient?.bhyt_valid_from ?? '').trim(),
+    relative_info: (patient?.relative_info ?? '').trim(),
+    relative_phone: (patient?.relative_phone ?? '').trim(),
 
     admission_time: localDatetime,
     direct_to_exam: true,

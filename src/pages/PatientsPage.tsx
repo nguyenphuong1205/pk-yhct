@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { FormEvent } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
@@ -22,7 +21,7 @@ import {
   createNewDossierForPatient,
 } from '../components/ClinicWorkbenchModals'
 import type { OpenDossierInfo } from '../components/ClinicWorkbenchModals'
-import { VietnamAddressInput } from '../components/VietnamAddressInput'
+import { PATIENT_CATEGORY_LABELS, PatientFormPage } from '../components/PatientFormPage'
 import {
   calculateAge,
   compareVi,
@@ -37,43 +36,15 @@ interface PatientsPageProps {
   onNotify: (message: string, type?: 'success' | 'error') => void
 }
 
-interface PatientFormState {
-  patient_code: string
-  full_name: string
-  gender: string
-  date_of_birth: string
-  phone: string
-  cccd: string
-  address: string
-  tax_code: string
-  company_name: string
-  company_address: string
-}
-
-const emptyForm = (nextCode: string): PatientFormState => ({
-  patient_code: nextCode,
-  full_name: '',
-  gender: 'Nữ',
-  date_of_birth: '',
-  phone: '',
-  cccd: '',
-  address: '',
-  tax_code: '',
-  company_name: '',
-  company_address: '',
-})
-
 export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPageProps) {
   const { user, profile, isManager } = useAuth()
   const [patients, setPatients] = useState<Patient[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
 
-  const [modalOpen, setModalOpen] = useState(false)
+  const [viewMode, setViewMode] = useState<'list' | 'form'>('list')
   const [editing, setEditing] = useState<Patient | null>(null)
-  const currentYearPrefix = String(new Date().getFullYear()).slice(-2)
-  const [form, setForm] = useState<PatientFormState>(emptyForm(`${currentYearPrefix}00000001`))
-  const [saving, setSaving] = useState(false)
+  const [formNextCode, setFormNextCode] = useState('')
 
   const [detailPatient, setDetailPatient] = useState<Patient | null>(null)
   const [detailRecords, setDetailRecords] = useState<MedicalRecord[]>([])
@@ -118,27 +89,16 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
     return `${yearPrefix}${String(maxNum + 1).padStart(8, '0')}`
   }
 
-  const openCreateModal = () => {
+  const openCreatePage = () => {
     setEditing(null)
-    setForm(emptyForm(generateNextCode()))
-    setModalOpen(true)
+    setFormNextCode(generateNextCode())
+    setViewMode('form')
   }
 
-  const openEditModal = (patient: Patient) => {
+  const openEditPage = (patient: Patient) => {
     setEditing(patient)
-    setForm({
-      patient_code: patient.patient_code,
-      full_name: patient.full_name,
-      gender: patient.gender,
-      date_of_birth: patient.date_of_birth ?? '',
-      phone: patient.phone ?? '',
-      cccd: patient.cccd ?? '',
-      address: patient.address ?? '',
-      tax_code: patient.tax_code ?? '',
-      company_name: patient.company_name ?? '',
-      company_address: patient.company_address ?? '',
-    })
-    setModalOpen(true)
+    setFormNextCode(patient.patient_code)
+    setViewMode('form')
   }
 
   const openDetailModal = async (patient: Patient) => {
@@ -198,63 +158,6 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
     }
   }
 
-  const handleSave = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!user) return
-
-    setSaving(true)
-
-    const basePayload = {
-      full_name: form.full_name.trim().toLocaleUpperCase('vi-VN'),
-      gender: form.gender,
-      date_of_birth: form.date_of_birth || null,
-      phone: form.phone.trim() || null,
-      cccd: form.cccd.trim() || null,
-      address: form.address.trim() || null,
-      tax_code: form.tax_code.trim() || null,
-      company_name: form.company_name.trim() || null,
-      company_address: form.company_address.trim() || null,
-      constitution: editing?.constitution || 'Chưa phân loại',
-      medical_history: editing?.medical_history ?? null,
-      notes: editing?.notes ?? null,
-    }
-
-    try {
-      if (editing) {
-        const { error } = await supabase.from('patients').update(basePayload).eq('id', editing.id)
-        if (error) throw error
-        onNotify('Đã cập nhật hồ sơ bệnh nhân.')
-      } else {
-        const { data: created, error } = await supabase
-          .from('patients')
-          .insert({
-            ...basePayload,
-            patient_code: generateNextCode(),
-            user_id: user.id,
-          })
-          .select('patient_code')
-          .single()
-        if (error) throw error
-        onNotify(`Đã thêm bệnh nhân mới (Mã BN: ${created?.patient_code ?? ''}).`)
-      }
-      setModalOpen(false)
-      void loadPatients()
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : typeof err === 'object' && err !== null && 'message' in err && typeof err.message === 'string'
-            ? err.message
-            : 'Không thể lưu hồ sơ bệnh nhân.'
-      onNotify(
-        msg.includes('unique') ? 'Mã bệnh nhân này đã tồn tại. Vui lòng thử lại.' : msg,
-        'error'
-      )
-    } finally {
-      setSaving(false)
-    }
-  }
-
   const handleDelete = async (patient: Patient) => {
     if (!isManager) {
       onNotify('Chỉ tài khoản Quản lý mới có quyền xóa dữ liệu.', 'error')
@@ -282,10 +185,32 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
       p.patient_code.toLowerCase().includes(q) ||
       (p.phone ?? '').toLowerCase().includes(q) ||
       (p.cccd ?? '').toLowerCase().includes(q) ||
+      (p.bhyt_number ?? '').toLowerCase().includes(q) ||
+      (p.workplace ?? '').toLowerCase().includes(q) ||
       (p.tax_code ?? '').toLowerCase().includes(q) ||
       (p.company_name ?? '').toLowerCase().includes(q)
     )
   })
+
+  if (viewMode === 'form' && user) {
+    return (
+      <PatientFormPage
+        editing={editing}
+        nextCode={formNextCode || generateNextCode()}
+        userId={user.id}
+        onCancel={() => {
+          setViewMode('list')
+          setEditing(null)
+        }}
+        onSaved={() => {
+          setViewMode('list')
+          setEditing(null)
+          void loadPatients()
+        }}
+        onNotify={onNotify}
+      />
+    )
+  }
 
   return (
     <div className="space-y-5">
@@ -297,14 +222,14 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tìm theo họ tên, mã bệnh nhân, SĐT, CCCD, MST, tên công ty..."
+            placeholder="Tìm theo họ tên, mã bệnh nhân, SĐT, CCCD, BHYT, MST, tên công ty..."
             className="w-full rounded-xl border border-stone-200 py-2 pl-10 pr-3.5 text-sm outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
           />
         </div>
 
         <button
           type="button"
-          onClick={openCreateModal}
+          onClick={openCreatePage}
           className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-800"
         >
           <Plus className="h-4 w-4" />
@@ -409,7 +334,7 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
                           </button>
                           <button
                             type="button"
-                            onClick={() => openEditModal(p)}
+                            onClick={() => openEditPage(p)}
                             title="Chỉnh sửa"
                             className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
                           >
@@ -468,7 +393,7 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
                       </button>
                       <button
                         type="button"
-                        onClick={() => openEditModal(p)}
+                        onClick={() => openEditPage(p)}
                         className="rounded-lg p-2 text-stone-500 hover:bg-stone-100"
                       >
                         <Edit2 className="h-4 w-4" />
@@ -507,161 +432,6 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
         )}
       </div>
 
-      {/* Add / Edit Patient Modal */}
-      <Modal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={editing ? 'Cập nhật hồ sơ bệnh nhân' : 'Thêm bệnh nhân mới'}
-        subtitle="Ghi nhận thông tin hành chính và thông tin xuất hóa đơn công ty (nếu có)"
-      >
-        <form onSubmit={handleSave} className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-stone-700">Mã bệnh nhân</label>
-              <input
-                type="text"
-                readOnly
-                disabled
-                value={form.patient_code}
-                className="w-full cursor-not-allowed rounded-xl border border-stone-200 bg-stone-100 px-3.5 py-2 font-mono text-sm font-semibold text-stone-600 outline-none"
-              />
-              <p className="mt-1 text-[11px] text-stone-400">
-                {editing
-                  ? 'Mã do hệ thống cấp cố định'
-                  : 'Hệ thống tự cấp tự động (không thể sửa)'}
-              </p>
-            </div>
-            <div className="sm:col-span-2">
-              <label className="mb-1 block text-sm font-medium text-stone-700">
-                Họ và tên <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={form.full_name}
-                onChange={(e) => setForm({ ...form, full_name: e.target.value })}
-                onBlur={(e) =>
-                  setForm((prev) => ({
-                    ...prev,
-                    full_name: e.target.value.trim().toLocaleUpperCase('vi-VN'),
-                  }))
-                }
-                placeholder="NGUYỄN VĂN A"
-                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm uppercase outline-none focus:border-emerald-600"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-stone-700">Giới tính</label>
-              <select
-                value={form.gender}
-                onChange={(e) => setForm({ ...form, gender: e.target.value })}
-                className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
-              >
-                <option value="Nam">Nam</option>
-                <option value="Nữ">Nữ</option>
-                <option value="Khác">Khác</option>
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-stone-700">Ngày sinh</label>
-              <input
-                type="date"
-                value={form.date_of_birth}
-                onChange={(e) => setForm({ ...form, date_of_birth: e.target.value })}
-                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-stone-700">Số điện thoại</label>
-              <input
-                type="tel"
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                placeholder="09xx xxx xxx"
-                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-sm font-medium text-stone-700">Số CCCD</label>
-            <input
-              type="text"
-              value={form.cccd}
-              onChange={(e) => setForm({ ...form, cccd: e.target.value })}
-              placeholder="12 chữ số CCCD"
-              className="w-full rounded-xl border border-stone-200 px-3.5 py-2 font-mono text-sm outline-none focus:border-emerald-600"
-            />
-          </div>
-
-          <VietnamAddressInput
-            value={form.address}
-            onChange={(next) => setForm((prev) => ({ ...prev, address: next }))}
-            label="Địa chỉ"
-          />
-
-          <div className="space-y-3 rounded-xl border border-stone-200/80 bg-stone-50/70 p-3.5">
-            <p className="text-xs font-semibold uppercase tracking-wide text-stone-600">
-              Thông tin công ty
-            </p>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-stone-700">Mã số thuế</label>
-                <input
-                  type="text"
-                  value={form.tax_code}
-                  onChange={(e) => setForm({ ...form, tax_code: e.target.value })}
-                  placeholder="VD: 010xxxxxxx"
-                  className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 font-mono text-sm outline-none focus:border-emerald-600"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-stone-700">Tên công ty</label>
-                <input
-                  type="text"
-                  value={form.company_name}
-                  onChange={(e) => setForm({ ...form, company_name: e.target.value })}
-                  placeholder="VD: Công ty TNHH..."
-                  className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-stone-700">
-                Địa chỉ công ty
-              </label>
-              <input
-                type="text"
-                value={form.company_address}
-                onChange={(e) => setForm({ ...form, company_address: e.target.value })}
-                placeholder="Địa chỉ trụ sở công ty trên hóa đơn"
-                className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
-              />
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-2.5 border-t border-stone-200 pt-4">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="rounded-xl border border-stone-200 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
-            >
-              Hủy
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-xl bg-emerald-700 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
-            >
-              {saving ? 'Đang lưu...' : editing ? 'Lưu thay đổi' : 'Thêm bệnh nhân'}
-            </button>
-          </div>
-        </form>
-      </Modal>
-
       {/* Patient Detail Modal */}
       <Modal
         open={Boolean(detailPatient)}
@@ -686,10 +456,43 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
                 <p className="text-xs text-stone-500">Số CCCD</p>
                 <p className="font-mono font-medium text-stone-900">{detailPatient.cccd || '—'}</p>
               </div>
+              <div>
+                <p className="text-xs text-stone-500">Nghề nghiệp</p>
+                <p className="font-medium text-stone-900">{detailPatient.occupation || '—'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-stone-500">Dân tộc / Quốc tịch</p>
+                <p className="font-medium text-stone-900">
+                  {detailPatient.ethnicity || 'Kinh'}
+                  {detailPatient.ethnicity_code ? ` (${detailPatient.ethnicity_code})` : ''} •{' '}
+                  {detailPatient.nationality || 'Việt Nam'}
+                  {detailPatient.nationality_code ? ` (${detailPatient.nationality_code})` : ''}
+                </p>
+              </div>
               <div className="sm:col-span-2">
                 <p className="text-xs text-stone-500">Địa chỉ</p>
                 <p className="font-medium text-stone-900">{detailPatient.address || '—'}</p>
               </div>
+              <div>
+                <p className="text-xs text-stone-500">Nơi làm việc</p>
+                <p className="font-medium text-stone-900">{detailPatient.workplace || '—'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-stone-500">Đối tượng / BHYT</p>
+                <p className="font-medium text-stone-900">
+                  {PATIENT_CATEGORY_LABELS[detailPatient.patient_category || '2'] || '2. Thu phí'}
+                  {detailPatient.bhyt_number ? ` • BHYT: ${detailPatient.bhyt_number}` : ''}
+                </p>
+              </div>
+              {(detailPatient.relative_info || detailPatient.relative_phone) && (
+                <div className="sm:col-span-2">
+                  <p className="text-xs text-stone-500">Thân nhân khi cần báo tin</p>
+                  <p className="font-medium text-stone-900">
+                    {detailPatient.relative_info || '—'}
+                    {detailPatient.relative_phone ? ` • SĐT: ${detailPatient.relative_phone}` : ''}
+                  </p>
+                </div>
+              )}
               {(detailPatient.tax_code ||
                 detailPatient.company_name ||
                 detailPatient.company_address) && (

@@ -132,13 +132,17 @@ export const CONSTITUTIONS = [
 
 export const HERB_CATEGORIES = [
   'An thần',
+  'Bình can tức phong',
   'Bổ âm',
   'Bổ dương',
   'Bổ huyết',
   'Bổ khí',
+  'Cố sáp',
   'Giải biểu',
+  'Hóa đàm chỉ khái',
   'Hoạt huyết hóa ứ',
   'Khu phong trừ thấp',
+  'Lợi thủy thẩm thấp',
   'Lý khí',
   'Thanh nhiệt',
   'Khác',

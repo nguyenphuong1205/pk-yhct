@@ -5,6 +5,7 @@ import {
   Edit2,
   Leaf,
   Package,
+  PackageMinus,
   PackagePlus,
   Pill,
   Plus,
@@ -26,7 +27,15 @@ import type { InventoryType } from '../lib/format'
 import type { Herb } from '../types/database'
 
 interface HerbsPageProps {
+  initialTab?: InventoryType
+  openExportOnMount?: boolean
+  onClearInitialIntent?: () => void
   onNotify: (message: string, type?: 'success' | 'error') => void
+}
+
+interface SupplyExportRow {
+  herb_id: string
+  quantity: string
 }
 
 const getCategoriesForType = (type: InventoryType) => {
@@ -54,11 +63,16 @@ const createEmptyForm = (type: InventoryType) => ({
   notes: '',
 })
 
-export function HerbsPage({ onNotify }: HerbsPageProps) {
+export function HerbsPage({
+  initialTab,
+  openExportOnMount,
+  onClearInitialIntent,
+  onNotify,
+}: HerbsPageProps) {
   const { user, isManager } = useAuth()
   const [items, setItems] = useState<Herb[]>([])
   const [loading, setLoading] = useState(true)
-  const [activeTab, setActiveTab] = useState<InventoryType>('thuoc_thang')
+  const [activeTab, setActiveTab] = useState<InventoryType>(initialTab ?? 'thuoc_thang')
   const [search, setSearch] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('Tất cả')
   const [onlyLowStock, setOnlyLowStock] = useState(false)
@@ -70,6 +84,10 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
 
   const [restockItem, setRestockItem] = useState<Herb | null>(null)
   const [restockDelta, setRestockDelta] = useState('500')
+
+  const [exportModalOpen, setExportModalOpen] = useState(false)
+  const [exportRows, setExportRows] = useState<SupplyExportRow[]>([{ herb_id: '', quantity: '1' }])
+  const [exporting, setExporting] = useState(false)
 
   const loadItems = useCallback(async () => {
     setLoading(true)
@@ -88,6 +106,95 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
   useEffect(() => {
     void loadItems()
   }, [loadItems])
+
+  useEffect(() => {
+    if (!initialTab && !openExportOnMount) return
+    if (initialTab) {
+      setActiveTab(initialTab)
+      setCategoryFilter('Tất cả')
+      setSearch('')
+    }
+    if (openExportOnMount) {
+      setActiveTab('vat_tu')
+      setExportRows([{ herb_id: '', quantity: '1' }])
+      setExportModalOpen(true)
+    }
+    onClearInitialIntent?.()
+  }, [initialTab, openExportOnMount, onClearInitialIntent])
+
+  const openSupplyExportModal = (preselected?: Herb) => {
+    setExportRows([
+      {
+        herb_id: preselected ? String(preselected.id) : '',
+        quantity: '1',
+      },
+    ])
+    setExportModalOpen(true)
+  }
+
+  const handleExportSupplies = async (e: FormEvent) => {
+    e.preventDefault()
+    const aggregated = new Map<number, number>()
+    for (const row of exportRows) {
+      const herbId = Number(row.herb_id)
+      const qty = Number(row.quantity)
+      if (!herbId) continue
+      if (Number.isNaN(qty) || qty <= 0) {
+        onNotify('Số lượng xuất kho phải lớn hơn 0.', 'error')
+        return
+      }
+      aggregated.set(herbId, (aggregated.get(herbId) ?? 0) + qty)
+    }
+
+    if (aggregated.size === 0) {
+      onNotify('Vui lòng chọn ít nhất một vật tư y tế cần xuất kho.', 'error')
+      return
+    }
+
+    // Client-side precheck against current stock
+    for (const [herbId, qty] of aggregated.entries()) {
+      const found = supplyItems.find((s) => s.id === herbId)
+      if (!found) {
+        onNotify('Vật tư y tế không hợp lệ.', 'error')
+        return
+      }
+      if (qty > Number(found.stock_quantity)) {
+        onNotify(
+          `"${found.name}" chỉ còn tồn ${found.stock_quantity} ${found.unit}, không đủ xuất ${qty} ${found.unit}.`,
+          'error'
+        )
+        return
+      }
+    }
+
+    setExporting(true)
+    try {
+      const payload = Array.from(aggregated.entries()).map(([herb_id, quantity]) => ({
+        herb_id,
+        quantity,
+      }))
+      const { error } = await supabase.rpc('export_medical_supplies', {
+        p_items: payload,
+      })
+      if (error) throw error
+      onNotify(`Đã xuất kho ${payload.length} loại vật tư y tế thành công.`)
+      setExportModalOpen(false)
+      await loadItems()
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' &&
+              err !== null &&
+              'message' in err &&
+              typeof err.message === 'string'
+            ? err.message
+            : 'Không thể xuất kho vật tư y tế.'
+      onNotify(msg, 'error')
+    } finally {
+      setExporting(false)
+    }
+  }
 
   const switchTab = (next: InventoryType) => {
     setActiveTab(next)
@@ -456,6 +563,17 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
             Sắp hết
           </button>
 
+          {activeTab === 'vat_tu' && (
+            <button
+              type="button"
+              onClick={() => openSupplyExportModal()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-sm font-semibold text-amber-900 transition hover:bg-amber-100"
+            >
+              <PackageMinus className="h-4 w-4" />
+              Xuất kho vật tư
+            </button>
+          )}
+
           {isManager ? (
             <button
               type="button"
@@ -531,7 +649,9 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
                     </th>
                     <th className="px-4 py-3.5 text-right">Tồn kho</th>
                     <th className="px-4 py-3.5 text-right">Đơn giá</th>
-                    {isManager && <th className="px-5 py-3.5 text-right">Thao tác</th>}
+                    {(isManager || activeTab === 'vat_tu') && (
+                      <th className="px-5 py-3.5 text-right">Thao tác</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100">
@@ -601,38 +721,52 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
                           </p>
                           <p className="text-[11px] text-stone-400">/ {item.unit}</p>
                         </td>
-                        {isManager && (
+                        {(isManager || activeTab === 'vat_tu') && (
                           <td className="whitespace-nowrap px-5 py-3.5">
                             <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setRestockItem(item)
-                                  setRestockDelta(
-                                    item.inventory_type === 'thuoc_thang' ? '500' : '10'
-                                  )
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
-                              >
-                                <PackagePlus className="h-3.5 w-3.5" />
-                                Nhập kho
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => openEdit(item)}
-                                title="Chỉnh sửa"
-                                className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
-                              >
-                                <Edit2 className="h-4 w-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDelete(item)}
-                                title="Xóa"
-                                className="rounded-lg p-1.5 text-stone-500 hover:bg-rose-50 hover:text-rose-600"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
+                              {activeTab === 'vat_tu' && (
+                                <button
+                                  type="button"
+                                  onClick={() => openSupplyExportModal(item)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-100"
+                                >
+                                  <PackageMinus className="h-3.5 w-3.5" />
+                                  Xuất kho
+                                </button>
+                              )}
+                              {isManager && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRestockItem(item)
+                                      setRestockDelta(
+                                        item.inventory_type === 'thuoc_thang' ? '500' : '10'
+                                      )
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
+                                  >
+                                    <PackagePlus className="h-3.5 w-3.5" />
+                                    Nhập kho
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEdit(item)}
+                                    title="Chỉnh sửa"
+                                    className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+                                  >
+                                    <Edit2 className="h-4 w-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDelete(item)}
+                                    title="Xóa"
+                                    className="rounded-lg p-1.5 text-stone-500 hover:bg-rose-50 hover:text-rose-600"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </button>
+                                </>
+                              )}
                             </div>
                           </td>
                         )}
@@ -705,33 +839,49 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
                         </span>
                       </div>
 
-                      {isManager && (
+                      {(isManager || activeTab === 'vat_tu') && (
                         <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRestockItem(item)
-                              setRestockDelta(item.inventory_type === 'thuoc_thang' ? '500' : '10')
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
-                          >
-                            <PackagePlus className="h-3.5 w-3.5" />
-                            Nhập kho
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openEdit(item)}
-                            className="rounded-lg border border-stone-200 p-1.5 text-stone-500 hover:bg-stone-50 hover:text-stone-900"
-                          >
-                            <Edit2 className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(item)}
-                            className="rounded-lg border border-stone-200 p-1.5 text-stone-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                          {activeTab === 'vat_tu' && (
+                            <button
+                              type="button"
+                              onClick={() => openSupplyExportModal(item)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                            >
+                              <PackageMinus className="h-3.5 w-3.5" />
+                              Xuất kho
+                            </button>
+                          )}
+                          {isManager && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRestockItem(item)
+                                  setRestockDelta(
+                                    item.inventory_type === 'thuoc_thang' ? '500' : '10'
+                                  )
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                              >
+                                <PackagePlus className="h-3.5 w-3.5" />
+                                Nhập kho
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEdit(item)}
+                                className="rounded-lg border border-stone-200 p-1.5 text-stone-500 hover:bg-stone-50 hover:text-stone-900"
+                              >
+                                <Edit2 className="h-4 w-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(item)}
+                                className="rounded-lg border border-stone-200 p-1.5 text-stone-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1066,6 +1216,132 @@ export function HerbsPage({ onNotify }: HerbsPageProps) {
             </div>
           </form>
         )}
+      </Modal>
+      {/* Medical Supply Export Modal (Xuất kho Vật tư y tế) */}
+      <Modal
+        open={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+        title="Xuất kho Vật tư y tế"
+        subtitle="Chọn vật tư y tế cần xuất dùng tại phòng khám — tồn kho sẽ tự động trừ sau khi xác nhận"
+        maxWidthClass="max-w-2xl"
+      >
+        <form onSubmit={handleExportSupplies} className="space-y-4">
+          {supplyItems.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-stone-200 py-8 text-center text-sm text-stone-500">
+              Kho vật tư y tế hiện chưa có mặt hàng nào.
+            </p>
+          ) : (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-stone-600">
+                  Danh sách vật tư xuất kho ({supplyItems.length} mặt hàng trong kho)
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExportRows((prev) => [...prev, { herb_id: '', quantity: '1' }])
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Thêm dòng
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                {exportRows.map((row, idx) => {
+                  const selectedSupply = supplyItems.find((s) => String(s.id) === row.herb_id)
+                  return (
+                    <div
+                      key={idx}
+                      className="grid grid-cols-1 gap-2.5 rounded-xl border border-stone-200 bg-stone-50/70 p-3 sm:grid-cols-12 sm:items-end"
+                    >
+                      <div className="sm:col-span-7">
+                        <label className="mb-1 block text-xs font-medium text-stone-600">
+                          Vật tư y tế <span className="text-rose-500">*</span>
+                        </label>
+                        <select
+                          required
+                          value={row.herb_id}
+                          onChange={(e) =>
+                            setExportRows((prev) =>
+                              prev.map((r, i) =>
+                                i === idx ? { ...r, herb_id: e.target.value } : r
+                              )
+                            )
+                          }
+                          className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-600"
+                        >
+                          <option value="">-- Chọn vật tư y tế --</option>
+                          {supplyItems.map((s) => (
+                            <option key={s.id} value={String(s.id)}>
+                              {s.name} (Tồn: {s.stock_quantity} {s.unit})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-4">
+                        <label className="mb-1 block text-xs font-medium text-stone-600">
+                          Số lượng xuất{selectedSupply ? ` (${selectedSupply.unit})` : ''}
+                        </label>
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="any"
+                          max={selectedSupply ? Number(selectedSupply.stock_quantity) : undefined}
+                          required
+                          value={row.quantity}
+                          onChange={(e) =>
+                            setExportRows((prev) =>
+                              prev.map((r, i) =>
+                                i === idx ? { ...r, quantity: e.target.value } : r
+                              )
+                            )
+                          }
+                          className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-600"
+                        />
+                      </div>
+
+                      <div className="flex justify-end sm:col-span-1">
+                        {exportRows.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExportRows((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            title="Xóa dòng"
+                            className="rounded-lg p-2 text-stone-400 hover:bg-rose-50 hover:text-rose-600"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+
+          <div className="flex justify-end gap-2.5 border-t border-stone-200 pt-3">
+            <button
+              type="button"
+              onClick={() => setExportModalOpen(false)}
+              className="rounded-xl border border-stone-200 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              disabled={exporting || supplyItems.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-5 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
+            >
+              <PackageMinus className="h-4 w-4" />
+              {exporting ? 'Đang xuất kho...' : 'Xác nhận xuất kho'}
+            </button>
+          </div>
+        </form>
       </Modal>
     </div>
   )

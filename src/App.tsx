@@ -31,6 +31,9 @@ const TreatmentsPage = lazy(() =>
 const DiseasesPage = lazy(() =>
   import('./pages/DiseasesPage').then((m) => ({ default: m.DiseasesPage }))
 )
+const HerbalFormulasPage = lazy(() =>
+  import('./pages/HerbalFormulasPage').then((m) => ({ default: m.HerbalFormulasPage }))
+)
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 )
@@ -66,7 +69,12 @@ export default function App() {
   } | null>(null)
   const [openClinicPatientId, setOpenClinicPatientId] = useState<number | null>(null)
   const [openClinicChartId, setOpenClinicChartId] = useState<number | null>(null)
+  const [openClinicRecordId, setOpenClinicRecordId] = useState<number | null>(null)
   const [prefillInvoiceRecordId, setPrefillInvoiceRecordId] = useState<number | null>(null)
+  const [herbsInitialIntent, setHerbsInitialIntent] = useState<{
+    tab: 'thuoc_thang' | 'thanh_pham' | 'vat_tu'
+    openExport?: boolean
+  } | null>(null)
   const [toast, setToast] = useState<ToastState | null>(null)
 
   const notify = useCallback((message: string, type: 'success' | 'error' = 'success') => {
@@ -86,15 +94,20 @@ export default function App() {
     setPrefillExam(null)
   }, [])
 
-  const handleOpenPatientInClinic = useCallback((patientId: number, chartId?: number) => {
-    setOpenClinicPatientId(patientId)
-    setOpenClinicChartId(chartId ?? null)
-    setActiveNav('records')
-  }, [])
+  const handleOpenPatientInClinic = useCallback(
+    (patientId: number, chartId?: number, recordId?: number) => {
+      setOpenClinicPatientId(patientId)
+      setOpenClinicChartId(chartId ?? null)
+      setOpenClinicRecordId(recordId ?? null)
+      setActiveNav('records')
+    },
+    []
+  )
 
   const clearOpenClinicPatient = useCallback(() => {
     setOpenClinicPatientId(null)
     setOpenClinicChartId(null)
+    setOpenClinicRecordId(null)
   }, [])
 
   const handleIssueInvoice = useCallback((medicalRecordId: number) => {
@@ -104,6 +117,15 @@ export default function App() {
 
   const clearInvoicePrefill = useCallback(() => {
     setPrefillInvoiceRecordId(null)
+  }, [])
+
+  const handleOpenSupplyExport = useCallback(() => {
+    setHerbsInitialIntent({ tab: 'vat_tu', openExport: true })
+    setActiveNav('herbs')
+  }, [])
+
+  const clearHerbsIntent = useCallback(() => {
+    setHerbsInitialIntent(null)
   }, [])
 
   const handleExitPublicLookup = useCallback(() => {
@@ -156,6 +178,7 @@ export default function App() {
             <DashboardPage
               onNavigate={setActiveNav}
               onOpenPatientInClinic={handleOpenPatientInClinic}
+              onOpenSupplyExport={handleOpenSupplyExport}
               onNotify={notify}
             />
           )}
@@ -171,6 +194,7 @@ export default function App() {
               onClearPrefill={clearPrefill}
               initialPatientId={openClinicPatientId}
               initialChartId={openClinicChartId}
+              initialRecordId={openClinicRecordId}
               onClearInitialPatient={clearOpenClinicPatient}
               onIssueInvoice={handleIssueInvoice}
               onNotify={notify}
@@ -190,12 +214,23 @@ export default function App() {
               prefillMedicalRecordId={prefillInvoiceRecordId}
               onClearPrefill={clearInvoicePrefill}
               onNavigateSettings={() => setActiveNav('settings')}
+              onOpenMedicalRecord={(patientId, recordId, chartId) =>
+                handleOpenPatientInClinic(patientId, chartId, recordId)
+              }
               onNotify={notify}
             />
           )}
-          {activeNav === 'herbs' && <HerbsPage onNotify={notify} />}
+          {activeNav === 'herbs' && (
+            <HerbsPage
+              initialTab={herbsInitialIntent?.tab}
+              openExportOnMount={herbsInitialIntent?.openExport}
+              onClearInitialIntent={clearHerbsIntent}
+              onNotify={notify}
+            />
+          )}
           {activeNav === 'treatments' && <TreatmentsPage onNotify={notify} />}
           {activeNav === 'diseases' && <DiseasesPage onNotify={notify} />}
+          {activeNav === 'formulas' && <HerbalFormulasPage onNotify={notify} />}
           {activeNav === 'settings' && <SettingsPage onNotify={notify} />}
         </Suspense>
       </Layout>

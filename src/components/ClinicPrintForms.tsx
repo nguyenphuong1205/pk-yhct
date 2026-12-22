@@ -225,10 +225,7 @@ export function IndicationSlipPrint({ record, clinic, profile }: PrintProps) {
   const grandTotal = rows.reduce((sum, r) => sum + r.total, 0)
 
   return (
-    <div
-      className="bg-white text-black"
-      style={{ fontFamily: '"Times New Roman", Times, serif', fontSize: '12px', lineHeight: 1.45 }}
-    >
+    <div className="print-doc">
       {/* Header (no QR code per user's crossed-out mark) */}
       <div className="space-y-0.5 text-[11.5px]">
         <p className="uppercase">SỞ Y TẾ TP. HỒ CHÍ MINH</p>
@@ -476,10 +473,7 @@ export function PaymentReceiptPrint({
   const qrPayload = isPaid ? lookupUrl : vietQrPayload
 
   return (
-    <div
-      className="bg-white text-black"
-      style={{ fontFamily: '"Times New Roman", Times, serif', fontSize: '12px', lineHeight: 1.45 }}
-    >
+    <div className="print-doc">
       {/* Header */}
       <div className="space-y-0.5 text-[11.5px]">
         <p className="text-[12.5px] font-bold uppercase">{clinicName}</p>

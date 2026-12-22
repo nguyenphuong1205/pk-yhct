@@ -13,6 +13,7 @@ import {
   LogOut,
   Menu,
   Receipt,
+  ScrollText,
   Settings,
   Users,
   X,
@@ -28,6 +29,7 @@ export type NavKey =
   | 'herbs'
   | 'treatments'
   | 'diseases'
+  | 'formulas'
   | 'settings'
 
 interface NavItem {
@@ -40,6 +42,7 @@ interface NavItem {
 const DATA_SUB_ITEMS: NavItem[] = [
   { key: 'treatments', label: 'Thủ thuật YHCT', icon: Activity, parentLabel: 'Dữ liệu' },
   { key: 'diseases', label: 'Danh mục bệnh tật', icon: BookOpen, parentLabel: 'Dữ liệu' },
+  { key: 'formulas', label: 'Bài thuốc thang', icon: ScrollText, parentLabel: 'Dữ liệu' },
 ]
 
 const PRIMARY_NAV_ITEMS: NavItem[] = [

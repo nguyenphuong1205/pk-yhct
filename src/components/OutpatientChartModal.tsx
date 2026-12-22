@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Printer,
@@ -8,10 +8,10 @@ import {
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
+import { usePrintPortal } from '../lib/printHelper'
 import {
   calculateAge,
   formatDate,
-  formatDateTime,
   toDateTimeLocalValue,
 } from '../lib/format'
 import {
@@ -353,7 +353,9 @@ function buildTreatmentSheetEntries(records: LinkedVisitRecord[]): TreatmentShee
 
     const orderParts: string[] = []
     for (const rt of rec.record_treatments ?? []) {
-      orderParts.push(`- ${rt.treatment_name} (${rt.sessions} lần)`)
+      orderParts.push(
+        `- ${rt.treatment_name} (${rt.sessions} lần)${rt.notes ? ` — ${rt.notes}` : ''}`
+      )
     }
     if ((rec.prescription_items?.length ?? 0) > 0 && rec.dosage_days > 0) {
       const herbs = rec.prescription_items
@@ -371,13 +373,19 @@ function buildTreatmentSheetEntries(records: LinkedVisitRecord[]): TreatmentShee
         `- ${p.medicine_name} (${p.quantity})${p.usage_instructions ? `: ${p.usage_instructions}` : ''}`
       )
     }
-    if (rec.notes) {
-      orderParts.push(`Lời dặn: ${rec.notes}`)
+    if (rec.notes?.trim()) {
+      orderParts.push(`- ${rec.notes.trim()}`)
     }
+
+    const d = new Date(rec.visit_date)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const dateTimeLabel = Number.isNaN(d.getTime())
+      ? ''
+      : `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}\n${pad(d.getHours())}:${pad(d.getMinutes())}`
 
     return {
       id: `visit-${rec.id}`,
-      date_time: formatDateTime(rec.visit_date),
+      date_time: dateTimeLabel,
       progression: progParts.join('\n') || 'Tái khám theo liệu trình.',
       orders: orderParts.join('\n') || 'Theo dõi tiếp.',
     }
@@ -636,37 +644,8 @@ export function OutpatientChartModal({
     }
   }, [inline, open, resetKey, chart, patient, profile?.full_name])
 
-  // Trigger clean A4 print portal when user clicks Print Chart or Print Treatment Sheet
-  useEffect(() => {
-    if (!printMode) return
-    document.body.classList.add('printing-prescription')
-
-    const pageStyle = document.createElement('style')
-    pageStyle.id = 'dynamic-chart-print-page-size'
-    pageStyle.textContent = '@page { size: A4 portrait; margin: 0; }'
-    document.head.appendChild(pageStyle)
-
-    const cleanup = () => {
-      document.body.classList.remove('printing-prescription')
-      pageStyle.remove()
-    }
-
-    const handleAfterPrint = () => {
-      cleanup()
-      setPrintMode(null)
-    }
-
-    window.addEventListener('afterprint', handleAfterPrint)
-    const timer = window.setTimeout(() => {
-      window.print()
-    }, 120)
-
-    return () => {
-      window.clearTimeout(timer)
-      window.removeEventListener('afterprint', handleAfterPrint)
-      cleanup()
-    }
-  }, [printMode])
+  const handlePrintDone = useCallback(() => setPrintMode(null), [])
+  usePrintPortal(Boolean(printMode), 'A4', handlePrintDone, 120)
 
   if (!inline && !open) return null
 

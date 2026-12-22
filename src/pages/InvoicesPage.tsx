@@ -10,6 +10,7 @@ import {
   Plus,
   Printer,
   Receipt,
+  RotateCcw,
   Search,
   Send,
   ShieldCheck,
@@ -20,6 +21,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { Modal } from '../components/Modal'
 import { PatientSearchSelect } from '../components/PatientSearchSelect'
 import { compareVi, formatCurrency, formatDate } from '../lib/format'
+import { usePrintPortal } from '../lib/printHelper'
 import {
   INVOICE_PAYMENT_METHODS,
   INVOICE_TYPES,
@@ -69,6 +71,7 @@ interface InvoicesPageProps {
   prefillMedicalRecordId?: number | null
   onClearPrefill?: () => void
   onNavigateSettings?: () => void
+  onOpenMedicalRecord?: (patientId: number, recordId: number, chartId?: number) => void
   onNotify: (message: string, type?: 'success' | 'error') => void
 }
 
@@ -199,19 +202,9 @@ function InvoicePrintDocument({
     .join(' - ')
 
   return (
-    <div
-      className="relative mx-auto max-w-[210mm] bg-white p-2.5 text-black print:max-w-none print:p-2"
-      style={{
-        fontFamily: '"Times New Roman", Times, serif',
-        fontSize: '12px',
-        lineHeight: 1.45,
-        backgroundImage:
-          'repeating-linear-gradient(135deg, #e0f2fe 0px, #e0f2fe 4px, #bae6fd 4px, #bae6fd 8px)',
-        border: '2px solid #5aa3c8',
-      }}
-    >
+    <div className="print-doc print-invoice-frame">
       {/* Inner crisp white sheet with hairline double frame */}
-      <div className="relative min-h-[268mm] border border-[#5aa3c8] bg-white px-5 py-4 print:min-h-[272mm]">
+      <div className="print-invoice-inner">
         {invoice.status === 'Đã hủy' && (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
             <span className="-rotate-24 rounded-2xl border-4 border-rose-500/45 px-8 py-3 text-5xl font-black tracking-widest text-rose-500/35">
@@ -568,6 +561,7 @@ export function InvoicesPage({
   prefillMedicalRecordId,
   onClearPrefill,
   onNavigateSettings,
+  onOpenMedicalRecord,
   onNotify,
 }: InvoicesPageProps) {
   const { user, clinic, isManager } = useAuth()
@@ -645,36 +639,8 @@ export function InvoicesPage({
     void loadAll()
   }, [loadAll])
 
-  // Clean A4 print portal lifecycle
-  useEffect(() => {
-    if (!printInvoice) return
-    document.body.classList.add('printing-prescription')
-
-    const pageStyle = document.createElement('style')
-    pageStyle.id = 'dynamic-print-page-size'
-    pageStyle.textContent = '@page { size: A4 portrait; margin: 0; }'
-    document.head.appendChild(pageStyle)
-
-    const cleanup = () => {
-      document.body.classList.remove('printing-prescription')
-      pageStyle.remove()
-    }
-
-    const handleAfterPrint = () => {
-      cleanup()
-      setPrintInvoice(null)
-    }
-    window.addEventListener('afterprint', handleAfterPrint)
-    const timer = window.setTimeout(() => {
-      window.print()
-    }, 100)
-
-    return () => {
-      window.clearTimeout(timer)
-      window.removeEventListener('afterprint', handleAfterPrint)
-      cleanup()
-    }
-  }, [printInvoice])
+  const handlePrintDone = useCallback(() => setPrintInvoice(null), [])
+  usePrintPortal(Boolean(printInvoice), 'A4', handlePrintDone, 100)
 
   const buildLinesFromRecord = useCallback(
     (rec: SourceRecord, defaultVat: string): DraftLine[] => {
@@ -1090,6 +1056,85 @@ export function InvoicesPage({
     await loadAll()
   }
 
+  const activeInvoiceRecordIds = useMemo(
+    () =>
+      new Set(
+        invoices
+          .filter((i) => i.status !== 'Đã hủy' && i.medical_record_id != null)
+          .map((i) => i.medical_record_id as number)
+      ),
+    [invoices]
+  )
+
+  const handleRecreateFromCancelled = async (inv: InvoiceWithItems) => {
+    if (!inv.medical_record_id) {
+      onNotify('Hóa đơn này không gắn với ngày khám nào để mở lại.', 'error')
+      return
+    }
+    if (activeInvoiceRecordIds.has(inv.medical_record_id)) {
+      onNotify('Ngày khám này đã có hóa đơn mới đang hoạt động.', 'error')
+      return
+    }
+    if (
+      !window.confirm(
+        `Chuyển ngày khám gắn với hóa đơn đã hủy ${inv.invoice_number} về trạng thái "Chưa thanh toán" để chỉnh sửa và thu phí lại?`
+      )
+    ) {
+      return
+    }
+
+    try {
+      const { data: rec, error: recFetchErr } = await supabase
+        .from('medical_records')
+        .select(
+          'id, patient_id, payment_status, exam_status, treatment_sheet_id, treatment_sheets(chart_id)'
+        )
+        .eq('id', inv.medical_record_id)
+        .maybeSingle()
+
+      if (recFetchErr) throw recFetchErr
+      if (!rec) {
+        onNotify('Không tìm thấy ngày khám gắn với hóa đơn này.', 'error')
+        return
+      }
+
+      const wasFinished = rec.exam_status === 'Hoàn tất'
+      const { error: updErr } = await supabase
+        .from('medical_records')
+        .update({
+          payment_status: 'Chưa thanh toán',
+          ...(wasFinished ? { exam_status: 'Đang điều trị' } : {}),
+        })
+        .eq('id', rec.id)
+      if (updErr) throw updErr
+
+      const sheet = rec.treatment_sheets as { chart_id: number | null } | null
+      if (wasFinished && sheet?.chart_id) {
+        await supabase
+          .from('outpatient_medical_charts')
+          .update({ status: 'Đang điều trị' })
+          .eq('id', sheet.chart_id)
+      }
+
+      setPreviewInvoice(null)
+      onNotify(
+        'Đã chuyển ngày khám về trạng thái Chưa thanh toán — đang mở Ngày khám để chỉnh sửa.'
+      )
+      if (onOpenMedicalRecord) {
+        onOpenMedicalRecord(rec.patient_id, rec.id, sheet?.chart_id ?? undefined)
+      } else {
+        await loadAll()
+      }
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : 'Không thể chuyển ngày khám về trạng thái Chưa thanh toán.',
+        'error'
+      )
+    }
+  }
+
   const handleDeleteDraft = async (inv: InvoiceWithItems) => {
     if (!isManager) {
       onNotify('Chỉ tài khoản Quản lý mới có quyền xóa hóa đơn.', 'error')
@@ -1363,6 +1408,19 @@ export function InvoicesPage({
                           >
                             <FileCode2 className="h-4 w-4" />
                           </button>
+                          {inv.status === 'Đã hủy' &&
+                            inv.medical_record_id != null &&
+                            !activeInvoiceRecordIds.has(inv.medical_record_id) && (
+                              <button
+                                type="button"
+                                onClick={() => void handleRecreateFromCancelled(inv)}
+                                title="Tạo lại — Chuyển ngày khám về Chưa thanh toán để chỉnh sửa"
+                                aria-label="Tạo lại"
+                                className="rounded-lg p-1.5 text-stone-500 hover:bg-amber-50 hover:text-amber-700"
+                              >
+                                <RotateCcw className="h-4 w-4" />
+                              </button>
+                            )}
                           {isManager && inv.status === 'Đã phát hành' && (
                             <button
                               type="button"
@@ -1433,6 +1491,19 @@ export function InvoicesPage({
                           Phát hành
                         </button>
                       )}
+                      {inv.status === 'Đã hủy' &&
+                        inv.medical_record_id != null &&
+                        !activeInvoiceRecordIds.has(inv.medical_record_id) && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRecreateFromCancelled(inv)}
+                            title="Tạo lại — Chuyển ngày khám về Chưa thanh toán để chỉnh sửa"
+                            className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            Tạo lại
+                          </button>
+                        )}
                       <button
                         type="button"
                         onClick={() => setPreviewInvoice(inv)}
@@ -1873,6 +1944,18 @@ export function InvoicesPage({
                   Tải XML (NĐ123/TT78)
                 </button>
               </div>
+              {previewInvoice.status === 'Đã hủy' &&
+                previewInvoice.medical_record_id != null &&
+                !activeInvoiceRecordIds.has(previewInvoice.medical_record_id) && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRecreateFromCancelled(previewInvoice)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    Tạo lại (Chuyển Chưa thu phí)
+                  </button>
+                )}
               {isManager && previewInvoice.status === 'Đã phát hành' && (
                 <button
                   type="button"

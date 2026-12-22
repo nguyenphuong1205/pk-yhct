@@ -15,11 +15,7 @@ interface ChartPrintProps {
 }
 
 function CheckBox({ checked }: { checked: boolean }) {
-  return (
-    <span className="inline-flex h-[13px] w-[13px] items-center justify-center border border-black align-middle text-[10px] font-bold leading-none">
-      {checked ? 'X' : ''}
-    </span>
-  )
+  return <span className="print-checkbox">{checked ? 'X' : ''}</span>
 }
 
 function DigitBoxes({ value, count }: { value: string; count: number }) {
@@ -27,12 +23,7 @@ function DigitBoxes({ value, count }: { value: string; count: number }) {
   return (
     <span className="inline-flex align-middle">
       {chars.map((ch, idx) => (
-        <span
-          key={idx}
-          className={`inline-flex h-[15px] w-[14px] items-center justify-center border border-black text-[10.5px] font-semibold leading-none ${
-            idx > 0 ? '-ml-px' : ''
-          }`}
-        >
+        <span key={idx} className="print-digit-box">
           {ch === ' ' ? '' : ch}
         </span>
       ))}
@@ -41,13 +32,7 @@ function DigitBoxes({ value, count }: { value: string; count: number }) {
 }
 
 function CodeBox({ value, width = 'w-[68px]' }: { value: string; width?: string }) {
-  return (
-    <span
-      className={`inline-flex h-[18px] ${width} shrink-0 items-center justify-center border border-black px-1 font-mono text-[10.5px] font-semibold leading-none`}
-    >
-      {value || ''}
-    </span>
-  )
+  return <span className={`print-code-box ${width}`}>{value || ''}</span>
 }
 
 function parseDateParts(iso: string | null | undefined) {
@@ -88,12 +73,8 @@ function DottedBlock({
     <div className="mb-1.5">
       {label && <p className="font-bold">{label}</p>}
       <div
-        className="whitespace-pre-line text-[12px] leading-[1.6]"
-        style={{
-          minHeight: `${minLines * 19}px`,
-          backgroundImage:
-            'repeating-linear-gradient(to bottom, transparent 0px, transparent 18px, #555 18px, #555 19px)',
-        }}
+        className="print-dotted-block"
+        style={{ minHeight: `${minLines * 19}px` }}
       >
         {hasValue ? value : '\u00A0'}
       </div>
@@ -113,7 +94,7 @@ function InlineDotted({
   return (
     <div className="flex items-baseline gap-1 text-[12px] leading-[1.65]">
       <span className={`shrink-0 ${boldLabel ? 'font-bold' : ''}`}>{label}</span>
-      <span className="min-w-[24px] flex-1 border-b border-dotted border-black px-1">
+      <span className="print-dotted-line">
         {value || '\u00A0'}
       </span>
     </div>
@@ -150,15 +131,8 @@ export function OutpatientChartPrint({
   const sign2 = parseDateParts(d.part2_sign_datetime)
   const sign3 = parseDateParts(d.summary_sign_date)
 
-  const pageStyle: React.CSSProperties = {
-    fontFamily: '"Times New Roman", Times, serif',
-    fontSize: '12px',
-    lineHeight: 1.45,
-    color: '#000',
-  }
-
   return (
-    <div style={pageStyle} className="bg-white text-black">
+    <div className="print-doc">
       {/* ===================== TRANG 1: PHẦN I - PHẦN CHUNG ===================== */}
       <section className="break-after-page">
         {/* Header */}
@@ -910,10 +884,7 @@ export function TreatmentSheetPrint({
   ]
 
   return (
-    <div
-      className="bg-white text-black"
-      style={{ fontFamily: '"Times New Roman", Times, serif', fontSize: '12px', lineHeight: 1.45 }}
-    >
+    <div className="print-doc">
       {/* Header matching PHIẾU ĐIỀU TRỊ (Dành cho bệnh án YHCT) */}
       <div className="grid grid-cols-12 items-start gap-2 text-[11.5px]">
         <div className="col-span-4 space-y-1">

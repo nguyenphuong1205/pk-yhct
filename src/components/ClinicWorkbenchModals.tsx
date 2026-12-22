@@ -8,14 +8,18 @@ import { PatientSearchSelect } from './PatientSearchSelect'
 import { VietnamAddressInput } from './VietnamAddressInput'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
-import { formatCurrency, formatDateTime } from '../lib/format'
+import { formatCurrency, formatDateTime, normalizeVietnameseText } from '../lib/format'
 import {
   loadIcd10Catalog,
   loadIcdYhctCatalog,
   searchCatalogDiseases,
 } from '../lib/icd10Catalog'
 import type { CatalogDiseaseItem } from '../lib/icd10Catalog'
-import type { Herb, Patient, Treatment } from '../types/database'
+import type { Herb, HerbalFormula, HerbalFormulaItem, Patient, Treatment } from '../types/database'
+
+interface FormulaTemplateWithItems extends HerbalFormula {
+  herbal_formula_items: HerbalFormulaItem[]
+}
 
 export interface DiagnosisEntry {
   id: string
@@ -41,6 +45,7 @@ export interface TreatmentOrderRow {
   treatment_name: string
   sessions: string
   unit_price: string
+  notes: string
 }
 
 export interface HerbOrderRow {
@@ -674,8 +679,8 @@ export function ProcedureOrderModal({
     if (open) {
       setDraft(
         rows.length > 0
-          ? rows.map((r) => ({ ...r }))
-          : [{ treatment_id: '', treatment_name: '', sessions: '1', unit_price: '0' }]
+          ? rows.map((r) => ({ ...r, notes: r.notes || '' }))
+          : [{ treatment_id: '', treatment_name: '', sessions: '1', unit_price: '0', notes: '' }]
       )
     }
   }, [open, rows])
@@ -683,7 +688,7 @@ export function ProcedureOrderModal({
   const addRow = () =>
     setDraft((prev) => [
       ...prev,
-      { treatment_id: '', treatment_name: '', sessions: '1', unit_price: '0' },
+      { treatment_id: '', treatment_name: '', sessions: '1', unit_price: '0', notes: '' },
     ])
 
   const total = draft.reduce(
@@ -783,6 +788,23 @@ export function ProcedureOrderModal({
                   </button>
                 )}
               </div>
+              <div className="sm:col-span-12">
+                <label className="mb-1 block text-[11px] font-medium text-stone-500">
+                  Ghi chú
+                </label>
+                <input
+                  type="text"
+                  disabled={locked}
+                  value={row.notes}
+                  onChange={(e) =>
+                    setDraft((prev) =>
+                      prev.map((r, i) => (i === idx ? { ...r, notes: e.target.value } : r))
+                    )
+                  }
+                  placeholder="Nhập ghi chú thủ thuật (VD: vùng điều trị, huyệt vị, thời gian...)"
+                  className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-emerald-600 disabled:bg-stone-100"
+                />
+              </div>
             </div>
           ))}
         </div>
@@ -862,6 +884,8 @@ export function PrescriptionOrderModal({
   const [usageInstructions, setUsageInstructions] = useState('')
   const [herbRows, setHerbRows] = useState<HerbOrderRow[]>([])
   const [pillRows, setPillRows] = useState<PillOrderRow[]>([])
+  const [formulaTemplates, setFormulaTemplates] = useState<FormulaTemplateWithItems[]>([])
+  const [selectedTemplateId, setSelectedTemplateId] = useState('')
 
   useEffect(() => {
     if (!open) return
@@ -870,9 +894,22 @@ export function PrescriptionOrderModal({
     setUsageInstructions(initialUsageInstructions)
     setHerbRows(initialHerbRows.map((r) => ({ ...r })))
     setPillRows(initialPillRows.map((r) => ({ ...r })))
+    setSelectedTemplateId('')
     if (initialHerbRows.length > 0) setTab('decoction')
     else if (initialPillRows.length > 0) setTab('pills')
     else setTab('decoction')
+
+    if (formulaTemplates.length === 0) {
+      void supabase
+        .from('herbal_formulas')
+        .select('*, herbal_formula_items(*)')
+        .order('name', { ascending: true })
+        .then(({ data }) => {
+          if (data) {
+            setFormulaTemplates(data as unknown as FormulaTemplateWithItems[])
+          }
+        })
+    }
   }, [
     open,
     initialFormulaName,
@@ -880,7 +917,40 @@ export function PrescriptionOrderModal({
     initialUsageInstructions,
     initialHerbRows,
     initialPillRows,
+    formulaTemplates.length,
   ])
+
+  const applyFormulaTemplate = (templateId: string) => {
+    setSelectedTemplateId(templateId)
+    if (!templateId) return
+    const tpl = formulaTemplates.find((f) => String(f.id) === templateId)
+    if (!tpl) return
+
+    setFormulaName(tpl.name)
+    if (Number(dosageDays) <= 0) setDosageDays('5')
+    if (tpl.decoction_instructions) setUsageInstructions(tpl.decoction_instructions)
+
+    const herbByNorm = new Map(herbs.map((h) => [normalizeVietnameseText(h.name), h]))
+    const herbByIdMap = new Map(herbs.map((h) => [h.id, h]))
+    const sortedItems = [...(tpl.herbal_formula_items ?? [])].sort(
+      (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.id - b.id
+    )
+
+    setHerbRows(
+      sortedItems.map((it) => {
+        const matched =
+          (it.herb_id ? herbByIdMap.get(it.herb_id) : undefined) ??
+          herbByNorm.get(normalizeVietnameseText(it.herb_name))
+        return {
+          herb_id: matched ? String(matched.id) : '',
+          herb_name: matched ? matched.name : it.herb_name,
+          dosage_grams: String(it.default_grams || 12),
+          unit_price: matched ? String(matched.unit_price) : '0',
+          notes: it.notes || '',
+        }
+      })
+    )
+  }
 
   const decoctionTotal =
     Math.max(0, Number(dosageDays) || 0) *
@@ -925,6 +995,27 @@ export function PrescriptionOrderModal({
 
         {tab === 'decoction' && (
           <div className="space-y-3">
+            {!locked && formulaTemplates.length > 0 && (
+              <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-2.5">
+                <label className="mb-1 block text-[11px] font-semibold text-emerald-900">
+                  Chọn nhanh từ Bài thuốc thang mẫu
+                </label>
+                <select
+                  value={selectedTemplateId}
+                  onChange={(e) => applyFormulaTemplate(e.target.value)}
+                  className="w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-emerald-600"
+                >
+                  <option value="">-- Chọn bài thuốc mẫu để điền nhanh vị thuốc --</option>
+                  {formulaTemplates.map((tpl) => (
+                    <option key={tpl.id} value={String(tpl.id)}>
+                      {tpl.name} ({tpl.herbal_formula_items?.length ?? 0} vị
+                      {tpl.category ? ` • ${tpl.category}` : ''})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="sm:col-span-2">
                 <label className="mb-1 block text-xs font-medium text-stone-700">
@@ -999,7 +1090,11 @@ export function PrescriptionOrderModal({
                       }}
                       className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-blue-600"
                     >
-                      <option value="">-- Chọn vị thuốc --</option>
+                      <option value="">
+                        {!row.herb_id && row.herb_name
+                          ? `${row.herb_name} (chưa có trong kho)`
+                          : '-- Chọn vị thuốc --'}
+                      </option>
                       {herbs.map((h) => (
                         <option key={h.id} value={h.id}>
                           {h.name} (tồn {h.stock_quantity} {h.unit})

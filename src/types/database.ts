@@ -270,10 +270,13 @@ export type Database = {
       patients: {
         Row: {
           address: string | null
+          address_district: string | null
           address_house_no: string | null
           address_province: string | null
           address_street: string | null
           address_ward: string | null
+          bhyt_number: string | null
+          bhyt_valid_from: string | null
           cccd: string | null
           clinic_id: number
           company_address: string | null
@@ -286,25 +289,34 @@ export type Database = {
           created_at: string
           date_of_birth: string | null
           ethnicity: string | null
+          ethnicity_code: string | null
           full_name: string
           gender: string
           id: number
           medical_history: string | null
           nationality: string | null
+          nationality_code: string | null
           notes: string | null
           occupation: string | null
+          patient_category: string | null
           patient_code: string
           phone: string | null
+          relative_info: string | null
+          relative_phone: string | null
           tax_code: string | null
           updated_at: string
           user_id: string
+          workplace: string | null
         }
         Insert: {
           address?: string | null
+          address_district?: string | null
           address_house_no?: string | null
           address_province?: string | null
           address_street?: string | null
           address_ward?: string | null
+          bhyt_number?: string | null
+          bhyt_valid_from?: string | null
           cccd?: string | null
           clinic_id?: number
           company_address?: string | null
@@ -317,25 +329,34 @@ export type Database = {
           created_at?: string
           date_of_birth?: string | null
           ethnicity?: string | null
+          ethnicity_code?: string | null
           full_name: string
           gender: string
           id?: never
           medical_history?: string | null
           nationality?: string | null
+          nationality_code?: string | null
           notes?: string | null
           occupation?: string | null
+          patient_category?: string | null
           patient_code: string
           phone?: string | null
+          relative_info?: string | null
+          relative_phone?: string | null
           tax_code?: string | null
           updated_at?: string
           user_id?: string
+          workplace?: string | null
         }
         Update: {
           address?: string | null
+          address_district?: string | null
           address_house_no?: string | null
           address_province?: string | null
           address_street?: string | null
           address_ward?: string | null
+          bhyt_number?: string | null
+          bhyt_valid_from?: string | null
           cccd?: string | null
           clinic_id?: number
           company_address?: string | null
@@ -348,18 +369,24 @@ export type Database = {
           created_at?: string
           date_of_birth?: string | null
           ethnicity?: string | null
+          ethnicity_code?: string | null
           full_name?: string
           gender?: string
           id?: never
           medical_history?: string | null
           nationality?: string | null
+          nationality_code?: string | null
           notes?: string | null
           occupation?: string | null
+          patient_category?: string | null
           patient_code?: string
           phone?: string | null
+          relative_info?: string | null
+          relative_phone?: string | null
           tax_code?: string | null
           updated_at?: string
           user_id?: string
+          workplace?: string | null
         }
         Relationships: []
       }
@@ -1291,31 +1318,37 @@ export type Database = {
       }
       herbal_formulas: {
         Row: {
+          category: string | null
           clinic_id: number
           created_at: string
           decoction_instructions: string | null
           description: string | null
           id: number
+          indications: string | null
           name: string
           updated_at: string
           user_id: string
         }
         Insert: {
+          category?: string | null
           clinic_id?: number
           created_at?: string
           decoction_instructions?: string | null
           description?: string | null
           id?: never
+          indications?: string | null
           name: string
           updated_at?: string
           user_id?: string
         }
         Update: {
+          category?: string | null
           clinic_id?: number
           created_at?: string
           decoction_instructions?: string | null
           description?: string | null
           id?: never
+          indications?: string | null
           name?: string
           updated_at?: string
           user_id?: string
@@ -1336,9 +1369,11 @@ export type Database = {
           created_at: string
           default_grams: number
           formula_id: number
-          herb_id: number
+          herb_id: number | null
+          herb_name: string
           id: number
           notes: string | null
+          sort_order: number
           user_id: string
         }
         Insert: {
@@ -1346,9 +1381,11 @@ export type Database = {
           created_at?: string
           default_grams?: number
           formula_id: number
-          herb_id: number
+          herb_id?: number | null
+          herb_name?: string
           id?: never
           notes?: string | null
+          sort_order?: number
           user_id?: string
         }
         Update: {
@@ -1356,9 +1393,11 @@ export type Database = {
           created_at?: string
           default_grams?: number
           formula_id?: number
-          herb_id?: number
+          herb_id?: number | null
+          herb_name?: string
           id?: never
           notes?: string | null
+          sort_order?: number
           user_id?: string
         }
         Relationships: [
@@ -1411,6 +1450,12 @@ export type Database = {
           p_used_qty: number
         }
         Returns: number | null
+      }
+      export_medical_supplies: {
+        Args: {
+          p_items: Json
+        }
+        Returns: Json
       }
       lookup_public_invoice: {
         Args: {

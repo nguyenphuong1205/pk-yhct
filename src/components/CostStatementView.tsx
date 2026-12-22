@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Printer } from 'lucide-react'
 import { formatDate } from '../lib/format'
 import { numberToVietnameseWords } from '../lib/invoiceUtils'
+import { usePrintPortal } from '../lib/printHelper'
 import type { DiagnosisEntry } from './ClinicWorkbenchModals'
 import type {
   Clinic,
@@ -302,10 +303,7 @@ export function CostStatementDocument({
   const signYear = signDateObj.getFullYear()
 
   return (
-    <div
-      className="flex min-h-[270mm] flex-col justify-between bg-white text-black"
-      style={{ fontFamily: '"Times New Roman", Times, serif', fontSize: '12.5px', lineHeight: 1.45 }}
-    >
+    <div className="print-doc-lg flex min-h-[270mm] flex-col justify-between">
       <div>
         {/* Header */}
         <div className="grid grid-cols-12 items-start gap-2 text-[12px]">
@@ -511,37 +509,8 @@ export function CostStatementTab({
     setDischargeStatus(latestChart?.treatment_result || '')
   }, [patient.id, latestChart?.treatment_result])
 
-  // Clean A4 print portal
-  useEffect(() => {
-    if (!printing) return
-    document.body.classList.add('printing-prescription')
-
-    const pageStyle = document.createElement('style')
-    pageStyle.id = 'dynamic-cost-statement-page-size'
-    pageStyle.textContent = '@page { size: A4 portrait; margin: 0; }'
-    document.head.appendChild(pageStyle)
-
-    const cleanup = () => {
-      document.body.classList.remove('printing-prescription')
-      pageStyle.remove()
-    }
-
-    const handleAfterPrint = () => {
-      cleanup()
-      setPrinting(false)
-    }
-
-    window.addEventListener('afterprint', handleAfterPrint)
-    const timer = window.setTimeout(() => {
-      window.print()
-    }, 120)
-
-    return () => {
-      window.clearTimeout(timer)
-      window.removeEventListener('afterprint', handleAfterPrint)
-      cleanup()
-    }
-  }, [printing])
+  const handlePrintDone = useCallback(() => setPrinting(false), [])
+  usePrintPortal(printing, 'A4', handlePrintDone, 120)
 
   const managingUnit =
     (latestChart?.form_data &&
