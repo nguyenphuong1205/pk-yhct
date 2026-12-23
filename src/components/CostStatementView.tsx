@@ -115,22 +115,38 @@ function aggregateCostGroups(episodes: CostStatementEpisode[]): {
   groups: CostStatementGroup[]
   grandTotal: number
 } {
-  // 1. Khám bệnh (always present, matching Mẫu số 01/KBCB even when đơn giá = 0)
-  const visitCount = Math.max(1, episodes.length)
-  const totalConsultFee = episodes.reduce(
-    (sum, ep) => sum + Math.max(0, Number(ep.consultation_fee) || 0),
-    0
-  )
-  const consultUnitPrice = visitCount > 0 ? Math.round(totalConsultFee / visitCount) : 0
+  // 1. Khám bệnh — chỉ tính 1 lần duy nhất vào ngày nhận bệnh
+  const firstEpisode = episodes[0] ?? null
+  let totalConsultFee = Math.max(0, Number(firstEpisode?.consultation_fee) || 0)
+  if (totalConsultFee === 0) {
+    // Fallback if consultation_fee was recorded on another day
+    totalConsultFee = episodes.reduce(
+      (sum, ep) => sum + Math.max(0, Number(ep.consultation_fee) || 0),
+      0
+    )
+  }
+
+  let examItemName = 'Khám Y học cổ truyền'
+  for (const ep of episodes) {
+    for (const rt of ep.record_treatments ?? []) {
+      if ((rt.treatment_name || '').trim().toLowerCase().startsWith('khám ')) {
+        const fee = Math.max(0, Number(rt.unit_price) || 0)
+        if (totalConsultFee === 0 && fee > 0) {
+          totalConsultFee = fee
+          examItemName = rt.treatment_name
+        }
+      }
+    }
+  }
 
   const examGroup: CostStatementGroup = {
     title: '1. Khám bệnh',
     items: [
       {
-        name: 'Khám Y học cổ truyền',
+        name: examItemName,
         unit: 'Lần',
-        quantity: visitCount,
-        unitPrice: consultUnitPrice,
+        quantity: 1,
+        unitPrice: totalConsultFee,
         total: totalConsultFee,
       },
     ],
@@ -185,10 +201,11 @@ function aggregateCostGroups(episodes: CostStatementEpisode[]): {
     }
   }
 
-  // 6.1. Thủ thuật
+  // 6.1. Thủ thuật (loại trừ dịch vụ Khám bệnh đã tính 1 lần ở mục 1)
   const treatmentMap = new Map<string, CostStatementLine>()
   for (const ep of episodes) {
     for (const rt of ep.record_treatments ?? []) {
+      if ((rt.treatment_name || '').trim().toLowerCase().startsWith('khám ')) continue
       const qty = Math.max(1, Number(rt.sessions) || 1)
       const unitPrice = Math.max(0, Number(rt.unit_price) || 0)
       addLine(treatmentMap, {

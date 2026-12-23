@@ -27,6 +27,9 @@ const NationalPrescriptionsPage = lazy(() =>
     default: m.NationalPrescriptionsPage,
   }))
 )
+const PharmacyPage = lazy(() =>
+  import('./pages/PharmacyPage').then((m) => ({ default: m.PharmacyPage }))
+)
 const HerbsPage = lazy(() =>
   import('./pages/HerbsPage').then((m) => ({ default: m.HerbsPage }))
 )
@@ -48,6 +51,9 @@ const SettingsPage = lazy(() =>
 const PublicInvoiceLookupPage = lazy(() =>
   import('./pages/PublicInvoiceLookupPage').then((m) => ({ default: m.PublicInvoiceLookupPage }))
 )
+const PharmacyCheckinPage = lazy(() =>
+  import('./pages/PharmacyCheckinPage').then((m) => ({ default: m.PharmacyCheckinPage }))
+)
 
 function PageFallback() {
   return (
@@ -68,6 +74,10 @@ export default function App() {
   const [publicLookupCode, setPublicLookupCode] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search)
     return params.has('tra-cuu') ? params.get('tra-cuu') ?? '' : null
+  })
+  const [pharmacyCheckinCode, setPharmacyCheckinCode] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search)
+    return params.has('phat-thuoc') ? params.get('phat-thuoc') ?? '' : null
   })
   const { session, loading, isPasswordRecovery, idleWarningSeconds, resetIdleTimer } = useAuth()
   const [activeNav, setActiveNav] = useState<NavKey>('dashboard')
@@ -140,6 +150,22 @@ export default function App() {
     window.history.replaceState({}, '', window.location.pathname)
     setPublicLookupCode(null)
   }, [])
+
+  const handleExitPharmacyCheckin = useCallback(() => {
+    window.history.replaceState({}, '', window.location.pathname)
+    setPharmacyCheckinCode(null)
+  }, [])
+
+  if (pharmacyCheckinCode !== null) {
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <PharmacyCheckinPage
+          initialCode={pharmacyCheckinCode}
+          onExit={handleExitPharmacyCheckin}
+        />
+      </Suspense>
+    )
+  }
 
   if (publicLookupCode !== null) {
     return (
@@ -230,6 +256,14 @@ export default function App() {
           )}
           {activeNav === 'national_prescriptions' && (
             <NationalPrescriptionsPage
+              onOpenMedicalRecord={(patientId, recordId, chartId) =>
+                handleOpenPatientInClinic(patientId, chartId, recordId)
+              }
+              onNotify={notify}
+            />
+          )}
+          {activeNav === 'pharmacy' && (
+            <PharmacyPage
               onOpenMedicalRecord={(patientId, recordId, chartId) =>
                 handleOpenPatientInClinic(patientId, chartId, recordId)
               }

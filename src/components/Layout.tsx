@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import {
   Activity,
   BookOpen,
+  BriefcaseMedical,
   ChevronDown,
   ChevronRight,
   ClipboardList,
@@ -30,6 +31,7 @@ export type NavKey =
   | 'history'
   | 'invoices'
   | 'national_prescriptions'
+  | 'pharmacy'
   | 'herbs'
   | 'treatments'
   | 'diseases'
@@ -44,21 +46,33 @@ interface NavItem {
   parentLabel?: string
 }
 
+const TOP_NAV_ITEMS: NavItem[] = [
+  { key: 'dashboard', label: 'Tổng quan', icon: LayoutDashboard },
+  { key: 'patients', label: 'Bệnh nhân', icon: Users },
+]
+
+const CLINIC_SUB_ITEMS: NavItem[] = [
+  { key: 'records', label: 'Phòng khám YHCT', icon: ClipboardList, parentLabel: 'Phòng khám' },
+  {
+    key: 'national_prescriptions',
+    label: 'Đơn thuốc quốc gia',
+    icon: Pill,
+    parentLabel: 'Phòng khám',
+  },
+]
+
+const MIDDLE_NAV_ITEMS: NavItem[] = [
+  { key: 'history', label: 'Hồ sơ bệnh án', icon: FileHeart },
+  { key: 'invoices', label: 'Hóa đơn điện tử', icon: Receipt },
+  { key: 'pharmacy', label: 'Nhà thuốc', icon: BriefcaseMedical },
+  { key: 'herbs', label: 'Kho thuốc & Vật tư', icon: Leaf },
+]
+
 const DATA_SUB_ITEMS: NavItem[] = [
   { key: 'treatments', label: 'Thủ thuật YHCT', icon: Activity, parentLabel: 'Dữ liệu' },
   { key: 'diseases', label: 'Danh mục bệnh tật', icon: BookOpen, parentLabel: 'Dữ liệu' },
   { key: 'formulas', label: 'Bài thuốc thang', icon: ScrollText, parentLabel: 'Dữ liệu' },
   { key: 'signatures', label: 'Chữ ký', icon: PenTool, parentLabel: 'Dữ liệu' },
-]
-
-const PRIMARY_NAV_ITEMS: NavItem[] = [
-  { key: 'dashboard', label: 'Tổng quan', icon: LayoutDashboard },
-  { key: 'patients', label: 'Bệnh nhân', icon: Users },
-  { key: 'records', label: 'Phòng khám', icon: ClipboardList },
-  { key: 'history', label: 'Hồ sơ bệnh án', icon: FileHeart },
-  { key: 'invoices', label: 'Hóa đơn điện tử', icon: Receipt },
-  { key: 'national_prescriptions', label: 'Đơn thuốc quốc gia', icon: Pill },
-  { key: 'herbs', label: 'Kho thuốc & Vật tư', icon: Leaf },
 ]
 
 const SETTINGS_NAV_ITEM: NavItem = {
@@ -68,7 +82,9 @@ const SETTINGS_NAV_ITEM: NavItem = {
 }
 
 const ALL_NAV_ITEMS: NavItem[] = [
-  ...PRIMARY_NAV_ITEMS,
+  ...TOP_NAV_ITEMS,
+  ...CLINIC_SUB_ITEMS,
+  ...MIDDLE_NAV_ITEMS,
   ...DATA_SUB_ITEMS,
   SETTINGS_NAV_ITEM,
 ]
@@ -85,8 +101,16 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
   useDoctorSignatures(clinic?.id)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
+  const isClinicSectionActive = CLINIC_SUB_ITEMS.some((item) => item.key === activeNav)
+  const [clinicMenuOpen, setClinicMenuOpen] = useState(isClinicSectionActive)
   const isDataSectionActive = DATA_SUB_ITEMS.some((item) => item.key === activeNav)
   const [dataMenuOpen, setDataMenuOpen] = useState(isDataSectionActive)
+
+  useEffect(() => {
+    if (isClinicSectionActive) {
+      setClinicMenuOpen(true)
+    }
+  }, [isClinicSectionActive])
 
   useEffect(() => {
     if (isDataSectionActive) {
@@ -94,7 +118,7 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
     }
   }, [isDataSectionActive])
 
-  const currentNav = ALL_NAV_ITEMS.find((n) => n.key === activeNav) ?? PRIMARY_NAV_ITEMS[0]
+  const currentNav = ALL_NAV_ITEMS.find((n) => n.key === activeNav) ?? TOP_NAV_ITEMS[0]
   const clinicName = clinic?.name || profile?.clinic_name || 'Phòng chẩn trị YHCT Minh Quân'
   const clinicLogo = clinic?.logo_url || '/logo-minh-quan.jpg'
   const doctorName = profile?.full_name || user?.email?.split('@')[0] || 'Bác sĩ YHCT'
@@ -122,12 +146,90 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
           className="h-11 w-11 shrink-0 rounded-full bg-white object-cover p-0.5 shadow-xs ring-1 ring-stone-200"
         />
         <div className="min-w-0">
-          <p className="break-words text-sm font-bold leading-snug text-stone-900">{clinicName}</p>
+          <p className="text-sm font-extrabold tracking-tight text-emerald-800">Minh Quân Care</p>
+          <p className="mt-0.5 break-words text-[11px] font-medium leading-snug text-stone-500">
+            {clinicName}
+          </p>
         </div>
       </div>
 
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-        {PRIMARY_NAV_ITEMS.map((item) => {
+        {TOP_NAV_ITEMS.map((item) => {
+          const Icon = item.icon
+          const active = activeNav === item.key
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => handleNavClick(item.key)}
+              className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+                active
+                  ? 'bg-emerald-700 text-white shadow-sm'
+                  : 'text-stone-600 hover:bg-emerald-50/70 hover:text-emerald-900'
+              }`}
+            >
+              <Icon className={`h-4.5 w-4.5 shrink-0 ${active ? 'text-emerald-100' : 'text-stone-400'}`} />
+              <span className="truncate">{item.label}</span>
+            </button>
+          )
+        })}
+
+        {/* Collapsible "Phòng khám" Menu Group */}
+        <div className="space-y-1">
+          <button
+            type="button"
+            onClick={() => setClinicMenuOpen((prev) => !prev)}
+            className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+              isClinicSectionActive
+                ? 'bg-emerald-50 text-emerald-900'
+                : 'text-stone-600 hover:bg-emerald-50/70 hover:text-emerald-900'
+            }`}
+          >
+            <span className="flex min-w-0 items-center gap-3">
+              <ClipboardList
+                className={`h-4.5 w-4.5 shrink-0 ${
+                  isClinicSectionActive ? 'text-emerald-700' : 'text-stone-400'
+                }`}
+              />
+              <span className="truncate">Phòng khám</span>
+            </span>
+            {clinicMenuOpen ? (
+              <ChevronDown className="h-4 w-4 shrink-0 text-stone-400" />
+            ) : (
+              <ChevronRight className="h-4 w-4 shrink-0 text-stone-400" />
+            )}
+          </button>
+
+          {clinicMenuOpen && (
+            <div className="ml-4 space-y-1 border-l border-stone-200/80 pl-2.5">
+              {CLINIC_SUB_ITEMS.map((sub) => {
+                const SubIcon = sub.icon
+                const active = activeNav === sub.key
+                return (
+                  <button
+                    key={sub.key}
+                    type="button"
+                    onClick={() => handleNavClick(sub.key)}
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium transition ${
+                      active
+                        ? 'bg-emerald-700 text-white shadow-sm'
+                        : 'text-stone-600 hover:bg-emerald-50/70 hover:text-emerald-900'
+                    }`}
+                  >
+                    <SubIcon
+                      className={`h-4 w-4 shrink-0 ${
+                        active ? 'text-emerald-100' : 'text-stone-400'
+                      }`}
+                    />
+                    <span className="truncate">{sub.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+        {MIDDLE_NAV_ITEMS.map((item) => {
           const Icon = item.icon
           const active = activeNav === item.key
           return (
@@ -294,7 +396,9 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
                 {currentNav.label}
               </h1>
               <p className="hidden text-xs text-stone-500 sm:block">
-                {currentNav.parentLabel ? `${currentNav.parentLabel} • ` : ''}
+                {currentNav.parentLabel && currentNav.parentLabel !== currentNav.label
+                  ? `${currentNav.parentLabel} • `
+                  : ''}
                 {clinicName} • {profile?.role || 'Bác sĩ'}
               </p>
             </div>

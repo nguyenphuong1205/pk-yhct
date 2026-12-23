@@ -161,6 +161,9 @@ export type Database = {
           clinic_id: number
           consultation_fee: number
           created_at: string
+          dispense_status: string
+          dispensed_at: string | null
+          dispensed_by: string | null
           doctor_name: string | null
           dosage_days: number
           exam_status: string
@@ -172,6 +175,10 @@ export type Database = {
           patient_id: number
           payment_method: string
           payment_status: string
+          pharmacy_qr_token: string | null
+          pharmacy_queue_date: string | null
+          pharmacy_queue_number: number | null
+          pharmacy_queued_at: string | null
           room: string
           symptoms: string | null
           tcm_diagnosis: string | null
@@ -190,6 +197,9 @@ export type Database = {
           clinic_id?: number
           consultation_fee?: number
           created_at?: string
+          dispense_status?: string
+          dispensed_at?: string | null
+          dispensed_by?: string | null
           doctor_name?: string | null
           dosage_days?: number
           exam_status?: string
@@ -201,6 +211,10 @@ export type Database = {
           patient_id: number
           payment_method?: string
           payment_status?: string
+          pharmacy_qr_token?: string | null
+          pharmacy_queue_date?: string | null
+          pharmacy_queue_number?: number | null
+          pharmacy_queued_at?: string | null
           room?: string
           symptoms?: string | null
           tcm_diagnosis?: string | null
@@ -219,6 +233,9 @@ export type Database = {
           clinic_id?: number
           consultation_fee?: number
           created_at?: string
+          dispense_status?: string
+          dispensed_at?: string | null
+          dispensed_by?: string | null
           doctor_name?: string | null
           dosage_days?: number
           exam_status?: string
@@ -230,6 +247,10 @@ export type Database = {
           patient_id?: number
           payment_method?: string
           payment_status?: string
+          pharmacy_qr_token?: string | null
+          pharmacy_queue_date?: string | null
+          pharmacy_queue_number?: number | null
+          pharmacy_queued_at?: string | null
           room?: string
           symptoms?: string | null
           tcm_diagnosis?: string | null
@@ -609,6 +630,7 @@ export type Database = {
           created_at: string
           herb_id: number | null
           id: number
+          item_type: string
           medical_record_id: number
           medicine_name: string
           quantity: string
@@ -621,6 +643,7 @@ export type Database = {
           created_at?: string
           herb_id?: number | null
           id?: never
+          item_type?: string
           medical_record_id: number
           medicine_name: string
           quantity: string
@@ -633,6 +656,7 @@ export type Database = {
           created_at?: string
           herb_id?: number | null
           id?: never
+          item_type?: string
           medical_record_id?: number
           medicine_name?: string
           quantity?: string
@@ -727,7 +751,11 @@ export type Database = {
           next_invoice_number: number
           provider: string
           provider_api_url: string | null
+          provider_branch_code: string
+          provider_has_password: boolean
           provider_is_sandbox: boolean
+          provider_issue_mode: string
+          provider_last_tested_at: string | null
           provider_template_code: string | null
           provider_username: string | null
           seller_address: string | null
@@ -749,7 +777,11 @@ export type Database = {
           next_invoice_number?: number
           provider?: string
           provider_api_url?: string | null
+          provider_branch_code?: string
+          provider_has_password?: boolean
           provider_is_sandbox?: boolean
+          provider_issue_mode?: string
+          provider_last_tested_at?: string | null
           provider_template_code?: string | null
           provider_username?: string | null
           seller_address?: string | null
@@ -771,7 +803,11 @@ export type Database = {
           next_invoice_number?: number
           provider?: string
           provider_api_url?: string | null
+          provider_branch_code?: string
+          provider_has_password?: boolean
           provider_is_sandbox?: boolean
+          provider_issue_mode?: string
+          provider_last_tested_at?: string | null
           provider_template_code?: string | null
           provider_username?: string | null
           seller_address?: string | null
@@ -804,6 +840,11 @@ export type Database = {
           clinic_id: number
           cqt_code: string | null
           created_at: string
+          external_invoice_id: string | null
+          external_key_api: string | null
+          external_last_error: string | null
+          external_status_code: number | null
+          external_synced_at: string | null
           id: number
           invoice_number: string
           invoice_series: string
@@ -841,6 +882,11 @@ export type Database = {
           clinic_id?: number
           cqt_code?: string | null
           created_at?: string
+          external_invoice_id?: string | null
+          external_key_api?: string | null
+          external_last_error?: string | null
+          external_status_code?: number | null
+          external_synced_at?: string | null
           id?: never
           invoice_number: string
           invoice_series: string
@@ -878,6 +924,11 @@ export type Database = {
           clinic_id?: number
           cqt_code?: string | null
           created_at?: string
+          external_invoice_id?: string | null
+          external_key_api?: string | null
+          external_last_error?: string | null
+          external_status_code?: number | null
+          external_synced_at?: string | null
           id?: never
           invoice_number?: string
           invoice_series?: string
@@ -1687,6 +1738,12 @@ export type Database = {
     Functions: {
       allocate_next_invoice_number: {
         Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      checkin_pharmacy_queue: {
+        Args: {
+          p_code: string
+        }
         Returns: Json
       }
       create_clinic_user: {

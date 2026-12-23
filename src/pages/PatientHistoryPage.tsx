@@ -13,6 +13,7 @@ import {
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { OutpatientChartModal } from '../components/OutpatientChartModal'
+import { DEFAULT_PAGE_SIZE, PaginationBar, usePagination } from '../components/PaginationBar'
 import {
   calculateAge,
   compareVi,
@@ -177,6 +178,20 @@ export function PatientHistoryPage({
     [records]
   )
 
+  const {
+    page: patientPage,
+    setPage: setPatientPage,
+    totalPages: patientTotalPages,
+    pageItems: pagedPatients,
+  } = usePagination(filteredPatients, DEFAULT_PAGE_SIZE, search)
+
+  const {
+    page: chartPage,
+    setPage: setChartPage,
+    totalPages: chartTotalPages,
+    pageItems: pagedCharts,
+  } = usePagination(charts, DEFAULT_PAGE_SIZE, selectedPatientId ?? 0)
+
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       {/* Left Column: Search & Patient Selector */}
@@ -213,7 +228,7 @@ export function PatientHistoryPage({
               Không tìm thấy bệnh nhân phù hợp.
             </div>
           ) : (
-            filteredPatients.map((p) => {
+            pagedPatients.map((p) => {
               const active = p.id === selectedPatientId
               return (
                 <button
@@ -257,6 +272,17 @@ export function PatientHistoryPage({
             })
           )}
         </div>
+
+        <PaginationBar
+          page={patientPage}
+          totalPages={patientTotalPages}
+          totalItems={filteredPatients.length}
+          pageSize={DEFAULT_PAGE_SIZE}
+          onPageChange={setPatientPage}
+          itemLabel="bệnh nhân"
+          compact
+          className="rounded-b-2xl"
+        />
       </aside>
 
       {/* Right Column: Full Patient Dossier & Medical History */}
@@ -371,7 +397,7 @@ export function PatientHistoryPage({
               </div>
             ) : (
               <div className="space-y-3">
-                {charts.map((chart) => {
+                {pagedCharts.map((chart) => {
                   const linkedCount = records.filter(
                     (r) => r.treatment_sheets?.chart_id === chart.id
                   ).length
@@ -482,6 +508,19 @@ export function PatientHistoryPage({
                     </article>
                   )
                 })}
+                {charts.length > 0 && (
+                  <div className="overflow-hidden rounded-2xl bg-white shadow-xs ring-1 ring-stone-200/80">
+                    <PaginationBar
+                      page={chartPage}
+                      totalPages={chartTotalPages}
+                      totalItems={charts.length}
+                      pageSize={DEFAULT_PAGE_SIZE}
+                      onPageChange={setChartPage}
+                      itemLabel="bệnh án"
+                      className="border-t-0"
+                    />
+                  </div>
+                )}
               </div>
             )}
           </>

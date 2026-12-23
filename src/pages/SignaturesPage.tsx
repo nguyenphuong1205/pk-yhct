@@ -20,6 +20,7 @@ import {
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { Modal } from '../components/Modal'
+import { DEFAULT_PAGE_SIZE, PaginationBar, usePagination } from '../components/PaginationBar'
 import { compareVi, scoreVietnameseMatch } from '../lib/format'
 import {
   invalidateDoctorSignaturesCache,
@@ -163,6 +164,13 @@ export function SignaturesPage({ onNotify }: SignaturesPageProps) {
       )
     })
   }, [signatures, search, statusFilter])
+
+  const {
+    page,
+    setPage,
+    totalPages,
+    pageItems,
+  } = usePagination(filtered, DEFAULT_PAGE_SIZE, `${search}|${statusFilter}`)
 
   const redrawCanvas = useCallback(() => {
     const canvas = canvasRef.current
@@ -702,8 +710,9 @@ export function SignaturesPage({ onNotify }: SignaturesPageProps) {
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {filtered.map((sig) => {
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {pageItems.map((sig) => {
             const linkedProfile = sig.profile_id ? staffById.get(sig.profile_id) : null
             const editable = canModifySignature(sig)
 
@@ -834,6 +843,18 @@ export function SignaturesPage({ onNotify }: SignaturesPageProps) {
               </div>
             )
           })}
+          </div>
+          <div className="overflow-hidden rounded-2xl bg-white shadow-xs ring-1 ring-stone-200/80">
+            <PaginationBar
+              page={page}
+              totalPages={totalPages}
+              totalItems={filtered.length}
+              pageSize={DEFAULT_PAGE_SIZE}
+              onPageChange={setPage}
+              itemLabel="chữ ký"
+              className="border-t-0"
+            />
+          </div>
         </div>
       )}
 

@@ -87,7 +87,7 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
   const [filters, setFilters] = useState<ColumnFilters>(emptyFilters)
   const deferredFilters = useDeferredValue(filters)
   const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(50)
+  const [pageSize, setPageSize] = useState(20)
 
   const [selectedCodes, setSelectedCodes] = useState<Set<string>>(new Set())
   const [focusedCode, setFocusedCode] = useState<string | null>(null)
@@ -1001,18 +1001,17 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
         {/* Pagination Footer */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 bg-stone-50/70 px-4 py-2.5 text-xs text-stone-600">
           <div className="flex flex-wrap items-center gap-3">
-            <span>
-              Hiển thị{' '}
+            <span className="font-medium">
               <strong>
                 {filteredItems.length === 0
                   ? 0
                   : ((safePage - 1) * pageSize + 1).toLocaleString('vi-VN')}
               </strong>{' '}
-              –{' '}
+              -{' '}
               <strong>
                 {Math.min(safePage * pageSize, filteredItems.length).toLocaleString('vi-VN')}
-              </strong>{' '}
-              / <strong>{filteredItems.length.toLocaleString('vi-VN')}</strong> bản ghi
+              </strong>
+              /<strong>{filteredItems.length.toLocaleString('vi-VN')}</strong>
             </span>
             <span className="hidden text-stone-400 sm:inline">•</span>
             <span className="hidden text-[11px] text-stone-500 sm:inline">
@@ -1028,7 +1027,7 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
               onChange={(e) => setPageSize(Number(e.target.value))}
               className="rounded-lg border border-stone-200 bg-white px-2 py-1 text-xs outline-none focus:border-blue-500"
             >
-              <option value={25}>25 / trang</option>
+              <option value={20}>20 / trang</option>
               <option value={50}>50 / trang</option>
               <option value={100}>100 / trang</option>
               <option value={200}>200 / trang</option>

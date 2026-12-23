@@ -228,3 +228,57 @@ export function validateStrongPassword(password: string): string | null {
   }
   return null
 }
+
+/**
+ * Checks if a password appears in known public data breaches using the free
+ * HaveIBeenPwned k-Anonymity API (sends only the first 5 SHA-1 hex chars;
+ * the actual password never leaves the browser).
+ * Returns a Vietnamese error message if compromised, or null if safe / offline.
+ */
+export async function checkLeakedPassword(password: string): Promise<string | null> {
+  if (!password || typeof crypto === 'undefined' || !crypto.subtle) {
+    return null
+  }
+
+  try {
+    const encoded = new TextEncoder().encode(password)
+    const digest = await crypto.subtle.digest('SHA-1', encoded)
+    const hashHex = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('')
+      .toUpperCase()
+
+    const prefix = hashHex.slice(0, 5)
+    const suffix = hashHex.slice(5)
+
+    const controller = new AbortController()
+    const timeoutId = window.setTimeout(() => controller.abort(), 4000)
+
+    try {
+      const res = await fetch(`https://api.pwnedpasswords.com/range/${prefix}`, {
+        method: 'GET',
+        headers: { 'Add-Padding': 'true' },
+        signal: controller.signal,
+      })
+      if (!res.ok) return null
+
+      const body = await res.text()
+      for (const line of body.split('\n')) {
+        const [lineSuffix, countStr] = line.trim().split(':')
+        if (lineSuffix?.toUpperCase() === suffix) {
+          const count = Number(countStr) || 0
+          if (count > 0) {
+            return `Mật khẩu này đã xuất hiện ${count.toLocaleString('vi-VN')} lần trong các vụ rò rỉ dữ liệu công khai (HaveIBeenPwned). Vui lòng chọn mật khẩu khác an toàn hơn.`
+          }
+          return null
+        }
+      }
+      return null
+    } finally {
+      window.clearTimeout(timeoutId)
+    }
+  } catch {
+    // Graceful fallback if offline or API unreachable
+    return null
+  }
+}

@@ -17,6 +17,7 @@ import {
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { Modal } from '../components/Modal'
+import { DEFAULT_PAGE_SIZE, PaginationBar, usePagination } from '../components/PaginationBar'
 import { calculateAge, formatDate, formatDateTime, scoreVietnameseMatch } from '../lib/format'
 import { usePrintPortal } from '../lib/printHelper'
 import { findMatchingSignature, useDoctorSignatures } from '../lib/signatureUtils'
@@ -531,6 +532,13 @@ export function NationalPrescriptionsPage({
     })
   }, [prescriptions, search, statusFilter, typeFilter])
 
+  const {
+    page,
+    setPage,
+    totalPages,
+    pageItems,
+  } = usePagination(filtered, DEFAULT_PAGE_SIZE, `${search}|${statusFilter}|${typeFilter}`)
+
   const syncedCount = prescriptions.filter((r) => r.status === 'Đã liên thông').length
   const pendingCount = prescriptions.filter((r) => r.status === 'Chờ liên thông').length
   const cancelledCount = prescriptions.filter((r) => r.status === 'Đã hủy').length
@@ -659,7 +667,7 @@ export function NationalPrescriptionsPage({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100">
-                  {filtered.map((rx) => {
+                  {pageItems.map((rx) => {
                     const itemCount = rx.national_prescription_items?.length ?? 0
                     const canRecreate =
                       rx.status === 'Đã hủy' &&
@@ -791,7 +799,7 @@ export function NationalPrescriptionsPage({
 
             {/* Mobile List */}
             <div className="divide-y divide-stone-100 md:hidden">
-              {filtered.map((rx) => {
+              {pageItems.map((rx) => {
                 const canRecreate =
                   rx.status === 'Đã hủy' &&
                   rx.medical_record_id != null &&
@@ -868,6 +876,15 @@ export function NationalPrescriptionsPage({
                 )
               })}
             </div>
+
+            <PaginationBar
+              page={page}
+              totalPages={totalPages}
+              totalItems={filtered.length}
+              pageSize={DEFAULT_PAGE_SIZE}
+              onPageChange={setPage}
+              itemLabel="đơn thuốc"
+            />
           </>
         )}
       </div>

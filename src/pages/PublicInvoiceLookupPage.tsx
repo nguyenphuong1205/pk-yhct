@@ -138,9 +138,10 @@ export function PublicInvoiceLookupPage({ initialCode, onExit }: PublicInvoiceLo
             />
             <div>
               <p className="text-sm font-bold text-stone-900">
-                Phòng chẩn trị Y học Cổ truyền Minh Quân
+                <span className="font-extrabold text-emerald-800">Minh Quân Care</span> • Phòng chẩn
+                trị Y học Cổ truyền Minh Quân
               </p>
-              <p className="text-xs text-stone-500">Cổng tra cứu Hóa đơn & Chứng từ thanh toán</p>
+              <p className="text-xs text-stone-500">Cổng tra cứu Hóa đơn &amp; Chứng từ thanh toán</p>
             </div>
           </div>
 

@@ -843,7 +843,7 @@ export function ProcedureOrderModal({
 }
 
 /* ============================================================================
- * 3. Prescription Order Modal (Kê đơn F5 — Thuốc thang + Thành phẩm)
+ * 3. Prescription Order Modal (Kê đơn F5 — Thuốc thang + Vị thuốc + Thành phẩm)
  * ============================================================================ */
 export function PrescriptionOrderModal({
   open,
@@ -853,6 +853,7 @@ export function PrescriptionOrderModal({
   initialDosageDays,
   initialUsageInstructions,
   initialHerbRows,
+  initialSingleHerbRows,
   initialPillRows,
   locked,
   saving,
@@ -866,6 +867,7 @@ export function PrescriptionOrderModal({
   initialDosageDays: string
   initialUsageInstructions: string
   initialHerbRows: HerbOrderRow[]
+  initialSingleHerbRows: PillOrderRow[]
   initialPillRows: PillOrderRow[]
   locked: boolean
   saving: boolean
@@ -875,14 +877,16 @@ export function PrescriptionOrderModal({
     dosageDays: string
     usageInstructions: string
     herbRows: HerbOrderRow[]
+    singleHerbRows: PillOrderRow[]
     pillRows: PillOrderRow[]
   }) => Promise<void>
 }) {
-  const [tab, setTab] = useState<'decoction' | 'pills'>('decoction')
+  const [tab, setTab] = useState<'decoction' | 'herbs' | 'pills'>('decoction')
   const [formulaName, setFormulaName] = useState('')
   const [dosageDays, setDosageDays] = useState('0')
   const [usageInstructions, setUsageInstructions] = useState('')
   const [herbRows, setHerbRows] = useState<HerbOrderRow[]>([])
+  const [singleHerbRows, setSingleHerbRows] = useState<PillOrderRow[]>([])
   const [pillRows, setPillRows] = useState<PillOrderRow[]>([])
   const [formulaTemplates, setFormulaTemplates] = useState<FormulaTemplateWithItems[]>([])
   const [selectedTemplateId, setSelectedTemplateId] = useState('')
@@ -893,9 +897,11 @@ export function PrescriptionOrderModal({
     setDosageDays(initialDosageDays || '0')
     setUsageInstructions(initialUsageInstructions)
     setHerbRows(initialHerbRows.map((r) => ({ ...r })))
+    setSingleHerbRows(initialSingleHerbRows.map((r) => ({ ...r })))
     setPillRows(initialPillRows.map((r) => ({ ...r })))
     setSelectedTemplateId('')
     if (initialHerbRows.length > 0) setTab('decoction')
+    else if (initialSingleHerbRows.length > 0) setTab('herbs')
     else if (initialPillRows.length > 0) setTab('pills')
     else setTab('decoction')
 
@@ -916,6 +922,7 @@ export function PrescriptionOrderModal({
     initialDosageDays,
     initialUsageInstructions,
     initialHerbRows,
+    initialSingleHerbRows,
     initialPillRows,
     formulaTemplates.length,
   ])
@@ -961,6 +968,11 @@ export function PrescriptionOrderModal({
       )
     )
 
+  const singleHerbTotal = singleHerbRows.reduce(
+    (s, h) => s + Math.max(0, parseFloat(h.quantity) || 0) * Math.max(0, Number(h.unit_price) || 0),
+    0
+  )
+
   const pillTotal = pillRows.reduce(
     (s, p) => s + Math.max(0, parseFloat(p.quantity) || 0) * Math.max(0, Number(p.unit_price) || 0),
     0
@@ -975,6 +987,7 @@ export function PrescriptionOrderModal({
           {(
             [
               ['decoction', `Thuốc thang Đông y (${herbRows.length})`],
+              ['herbs', `Vị thuốc (${singleHerbRows.length})`],
               ['pills', `Thuốc thành phẩm (${pillRows.length})`],
             ] as const
           ).map(([key, label]) => (
@@ -1172,6 +1185,136 @@ export function PrescriptionOrderModal({
           </div>
         )}
 
+        {tab === 'herbs' && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-stone-700">
+                Kê vị thuốc riêng lẻ (không ghép bài thuốc thang)
+              </span>
+              {!locked && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSingleHerbRows((prev) => [
+                      ...prev,
+                      {
+                        herb_id: '',
+                        medicine_name: '',
+                        quantity: '100',
+                        unit: 'g',
+                        unit_price: '0',
+                        usage_instructions: '',
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Thêm vị thuốc
+                </button>
+              )}
+            </div>
+
+            {singleHerbRows.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-stone-200 py-10 text-center text-xs text-stone-500">
+                Chưa có vị thuốc lẻ nào. Nhấn <strong>+ Thêm vị thuốc</strong> để kê vị thuốc riêng lẻ.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {singleHerbRows.map((row, idx) => (
+                  <div
+                    key={idx}
+                    className="grid grid-cols-1 gap-2 rounded-lg border border-stone-200 bg-stone-50/70 p-2.5 sm:grid-cols-12 sm:items-end"
+                  >
+                    <div className="sm:col-span-5">
+                      <label className="mb-0.5 block text-[11px] text-stone-500">Tên vị thuốc</label>
+                      <MedicineSearchSelect
+                        items={herbs}
+                        value={row.herb_id}
+                        placeholder="Tìm và chọn vị thuốc trong kho..."
+                        emptyMessage="Kho vị thuốc chưa có dữ liệu. Vui lòng thêm trong Kho thuốc."
+                        onChange={(h) =>
+                          setSingleHerbRows((prev) =>
+                            prev.map((r, i) =>
+                              i === idx
+                                ? {
+                                    ...r,
+                                    herb_id: h ? String(h.id) : '',
+                                    medicine_name: h ? h.name : '',
+                                    unit: h?.unit || 'g',
+                                    unit_price: h ? String(h.unit_price) : '0',
+                                  }
+                                : r
+                            )
+                          )
+                        }
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="mb-0.5 block text-[11px] text-stone-500">
+                        SL ({row.unit})
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        disabled={locked}
+                        value={row.quantity}
+                        onChange={(e) =>
+                          setSingleHerbRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, quantity: e.target.value } : r))
+                          )
+                        }
+                        className="w-full rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="mb-0.5 block text-[11px] text-stone-500">
+                        Đơn giá/{row.unit}
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={formatCurrency(Number(row.unit_price) || 0)}
+                        className="w-full cursor-not-allowed rounded-lg border border-stone-200 bg-stone-100 px-2 py-1.5 text-right text-xs text-stone-600"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="mb-0.5 block text-[11px] text-stone-500">Cách dùng</label>
+                      <input
+                        type="text"
+                        disabled={locked}
+                        value={row.usage_instructions}
+                        onChange={(e) =>
+                          setSingleHerbRows((prev) =>
+                            prev.map((r, i) =>
+                              i === idx ? { ...r, usage_instructions: e.target.value } : r
+                            )
+                          )
+                        }
+                        placeholder="Hãm trà, sắc uống..."
+                        className="w-full rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div className="flex justify-end sm:col-span-1">
+                      {!locked && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSingleHerbRows((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="rounded p-1 text-stone-400 hover:bg-rose-50 hover:text-rose-600"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {tab === 'pills' && (
           <div className="space-y-3">
             <div className="flex items-center justify-between">
@@ -1208,7 +1351,7 @@ export function PrescriptionOrderModal({
                   key={idx}
                   className="grid grid-cols-1 gap-2 rounded-lg border border-stone-200 bg-stone-50/70 p-2.5 sm:grid-cols-12 sm:items-end"
                 >
-                  <div className="sm:col-span-5">
+                  <div className="sm:col-span-6">
                     <label className="mb-0.5 block text-[11px] text-stone-500">Tên thuốc</label>
                     <MedicineSearchSelect
                       items={finishedMedicines}
@@ -1247,30 +1390,13 @@ export function PrescriptionOrderModal({
                       className="w-full rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-xs"
                     />
                   </div>
-                  <div className="sm:col-span-2">
+                  <div className="sm:col-span-3">
                     <label className="mb-0.5 block text-[11px] text-stone-500">Đơn giá</label>
                     <input
                       type="text"
                       readOnly
                       value={formatCurrency(Number(row.unit_price) || 0)}
                       className="w-full cursor-not-allowed rounded-lg border border-stone-200 bg-stone-100 px-2 py-1.5 text-right text-xs text-stone-600"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="mb-0.5 block text-[11px] text-stone-500">Cách dùng</label>
-                    <input
-                      type="text"
-                      disabled={locked}
-                      value={row.usage_instructions}
-                      onChange={(e) =>
-                        setPillRows((prev) =>
-                          prev.map((r, i) =>
-                            i === idx ? { ...r, usage_instructions: e.target.value } : r
-                          )
-                        )
-                      }
-                      placeholder="Sáng 2, chiều 2"
-                      className="w-full rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-xs"
                     />
                   </div>
                   <div className="flex justify-end sm:col-span-1">
@@ -1284,6 +1410,23 @@ export function PrescriptionOrderModal({
                       </button>
                     )}
                   </div>
+                  <div className="sm:col-span-12">
+                    <label className="mb-0.5 block text-[11px] text-stone-500">Cách dùng</label>
+                    <input
+                      type="text"
+                      disabled={locked}
+                      value={row.usage_instructions}
+                      onChange={(e) =>
+                        setPillRows((prev) =>
+                          prev.map((r, i) =>
+                            i === idx ? { ...r, usage_instructions: e.target.value } : r
+                          )
+                        )
+                      }
+                      placeholder="VD: Ngày uống 2 lần, mỗi lần 2 viên sau ăn..."
+                      className="w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-blue-600 disabled:bg-stone-100"
+                    />
+                  </div>
                 </div>
               ))}
             </div>
@@ -1295,6 +1438,7 @@ export function PrescriptionOrderModal({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200 pt-3">
           <div className="text-xs text-stone-600">
             Thuốc thang: <strong className="text-stone-900">{formatCurrency(decoctionTotal)}</strong> •
+            Vị thuốc: <strong className="text-stone-900">{formatCurrency(singleHerbTotal)}</strong> •
             Thành phẩm: <strong className="text-stone-900">{formatCurrency(pillTotal)}</strong>
           </div>
           <div className="flex gap-2">
@@ -1315,6 +1459,7 @@ export function PrescriptionOrderModal({
                     dosageDays,
                     usageInstructions,
                     herbRows: herbRows.filter((h) => h.herb_name.trim().length > 0),
+                    singleHerbRows: singleHerbRows.filter((h) => h.medicine_name.trim().length > 0),
                     pillRows: pillRows.filter((p) => p.medicine_name.trim().length > 0),
                   })
                 }
@@ -1443,6 +1588,17 @@ export async function createNewDossierForPatient(params: {
     sheetId = insertedSheet.id
   }
 
+  // Look up default clinic consultation fee (Khám Y học cổ truyền) — charged ONCE on admission day only
+  const { data: examService } = await supabase
+    .from('treatments')
+    .select('price')
+    .eq('is_active', true)
+    .or('service_code.eq.K0003,name.ilike.Khám Y học cổ truyền')
+    .order('id', { ascending: true })
+    .limit(1)
+    .maybeSingle()
+  const admissionConsultFee = Math.max(0, Number(examService?.price) || 0)
+
   // 3. Create the first completely BLANK Ngày khám (medical_records) in this dossier
   const { data: rec, error: recErr } = await supabase
     .from('medical_records')
@@ -1460,8 +1616,8 @@ export async function createNewDossierForPatient(params: {
       symptoms: null,
       notes: null,
       vital_signs: {},
-      consultation_fee: 0,
-      total_amount: 0,
+      consultation_fee: admissionConsultFee,
+      total_amount: admissionConsultFee,
       dosage_days: 0,
       payment_method: 'Tiền mặt',
       payment_status: 'Chưa thanh toán',

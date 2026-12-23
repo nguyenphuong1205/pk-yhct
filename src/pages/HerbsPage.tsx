@@ -16,6 +16,7 @@ import {
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { Modal } from '../components/Modal'
+import { DEFAULT_PAGE_SIZE, PaginationBar, usePagination } from '../components/PaginationBar'
 import {
   FINISHED_MEDICINE_CATEGORIES,
   HERB_CATEGORIES,
@@ -360,6 +361,24 @@ export function HerbsPage({
     return matchQ && matchCat && matchLow
   })
 
+  const {
+    page,
+    setPage,
+    totalPages,
+    pageItems,
+  } = usePagination(
+    filtered,
+    DEFAULT_PAGE_SIZE,
+    `${activeTab}|${search}|${categoryFilter}|${onlyLowStock}`
+  )
+
+  const pageItemLabel =
+    activeTab === 'thuoc_thang'
+      ? 'vị thuốc'
+      : activeTab === 'thanh_pham'
+        ? 'thuốc thành phẩm'
+        : 'vật tư'
+
   const formCategories = getCategoriesForType(form.inventory_type)
 
   const addButtonLabel =
@@ -655,7 +674,7 @@ export function HerbsPage({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100">
-                  {filtered.map((item) => {
+                  {pageItems.map((item) => {
                     const isLow = item.stock_quantity <= item.min_stock
                     return (
                       <tr
@@ -779,7 +798,7 @@ export function HerbsPage({
 
             {/* Mobile List */}
             <div className="divide-y divide-stone-100 md:hidden">
-              {filtered.map((item) => {
+              {pageItems.map((item) => {
                 const isLow = item.stock_quantity <= item.min_stock
                 return (
                   <div
@@ -889,6 +908,15 @@ export function HerbsPage({
                 )
               })}
             </div>
+
+            <PaginationBar
+              page={page}
+              totalPages={totalPages}
+              totalItems={filtered.length}
+              pageSize={DEFAULT_PAGE_SIZE}
+              onPageChange={setPage}
+              itemLabel={pageItemLabel}
+            />
           </>
         )}
       </div>

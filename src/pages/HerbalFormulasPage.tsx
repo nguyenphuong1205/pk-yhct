@@ -12,6 +12,7 @@ import {
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { Modal } from '../components/Modal'
+import { DEFAULT_PAGE_SIZE, PaginationBar, usePagination } from '../components/PaginationBar'
 import {
   compareVi,
   normalizeVietnameseText,
@@ -142,6 +143,13 @@ export function HerbalFormulasPage({ onNotify }: HerbalFormulasPageProps) {
       )
     })
   }, [formulas, search, categoryFilter, herbById])
+
+  const {
+    page,
+    setPage,
+    totalPages,
+    pageItems,
+  } = usePagination(filtered, DEFAULT_PAGE_SIZE, `${search}|${categoryFilter}`)
 
   const openCreate = () => {
     if (!isManager) {
@@ -419,8 +427,9 @@ export function HerbalFormulasPage({ onNotify }: HerbalFormulasPageProps) {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {filtered.map((formula) => {
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {pageItems.map((formula) => {
             const totalGrams = formula.herbal_formula_items.reduce(
               (sum, it) => sum + Number(it.default_grams || 0),
               0
@@ -524,6 +533,18 @@ export function HerbalFormulasPage({ onNotify }: HerbalFormulasPageProps) {
               </article>
             )
           })}
+          </div>
+          <div className="overflow-hidden rounded-2xl bg-white shadow-xs ring-1 ring-stone-200/80">
+            <PaginationBar
+              page={page}
+              totalPages={totalPages}
+              totalItems={filtered.length}
+              pageSize={DEFAULT_PAGE_SIZE}
+              onPageChange={setPage}
+              itemLabel="bài thuốc"
+              className="border-t-0"
+            />
+          </div>
         </div>
       )}
 

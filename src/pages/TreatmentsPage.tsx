@@ -2,10 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   Activity,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
   Clock,
   Download,
   Edit2,
@@ -16,6 +12,7 @@ import {
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { Modal } from '../components/Modal'
+import { DEFAULT_PAGE_SIZE, PaginationBar, usePagination } from '../components/PaginationBar'
 import { compareVi, formatCurrency, scoreVietnameseMatch } from '../lib/format'
 import {
   SERVICE_TYPES,
@@ -46,8 +43,6 @@ export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
   const [importing, setImporting] = useState(false)
   const [search, setSearch] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('Tất cả')
-  const [page, setPage] = useState(1)
-  const PAGE_SIZE = 50
 
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<Treatment | null>(null)
@@ -243,26 +238,12 @@ export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
     [treatments, search, categoryFilter]
   )
 
-  useEffect(() => {
-    setPage(1)
-  }, [search, categoryFilter])
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
-  const safePage = Math.min(page, totalPages)
-  const pageItems = useMemo(() => {
-    const start = (safePage - 1) * PAGE_SIZE
-    return filtered.slice(start, start + PAGE_SIZE)
-  }, [filtered, safePage])
-
-  const pageNumbers = useMemo(() => {
-    const pages: number[] = []
-    const maxButtons = 5
-    let start = Math.max(1, safePage - Math.floor(maxButtons / 2))
-    const end = Math.min(totalPages, start + maxButtons - 1)
-    start = Math.max(1, end - maxButtons + 1)
-    for (let p = start; p <= end; p++) pages.push(p)
-    return pages
-  }, [safePage, totalPages])
+  const {
+    page: safePage,
+    setPage,
+    totalPages,
+    pageItems,
+  } = usePagination(filtered, DEFAULT_PAGE_SIZE, `${search}|${categoryFilter}`)
 
   return (
     <div className="space-y-5">
@@ -530,80 +511,14 @@ export function TreatmentsPage({ onNotify }: TreatmentsPageProps) {
               ))}
             </div>
             {/* Pagination Footer */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 bg-stone-50/70 px-4 py-3 text-xs text-stone-600">
-              <div>
-                Hiển thị{' '}
-                <strong>
-                  {((safePage - 1) * PAGE_SIZE + 1).toLocaleString('vi-VN')}
-                </strong>{' '}
-                –{' '}
-                <strong>
-                  {Math.min(safePage * PAGE_SIZE, filtered.length).toLocaleString('vi-VN')}
-                </strong>{' '}
-                / <strong>{filtered.length.toLocaleString('vi-VN')}</strong> thủ thuật ({PAGE_SIZE}{' '}
-                dòng / trang)
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={safePage <= 1}
-                  onClick={() => setPage(1)}
-                  title="Trang đầu"
-                  className="inline-flex items-center rounded-lg border border-stone-200 bg-white p-1.5 text-stone-700 hover:bg-stone-50 disabled:opacity-40"
-                >
-                  <ChevronsLeft className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={safePage <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-40"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                  Trước
-                </button>
-
-                <div className="hidden items-center gap-1 sm:flex">
-                  {pageNumbers.map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => setPage(p)}
-                      className={`min-w-7 rounded-lg px-2 py-1.5 font-mono text-xs font-semibold transition ${
-                        p === safePage
-                          ? 'bg-emerald-700 text-white'
-                          : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
-                      }`}
-                    >
-                      {p}
-                    </button>
-                  ))}
-                </div>
-                <span className="px-1 font-mono font-semibold text-stone-800 sm:hidden">
-                  {safePage} / {totalPages}
-                </span>
-
-                <button
-                  type="button"
-                  disabled={safePage >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-40"
-                >
-                  Sau
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={safePage >= totalPages}
-                  onClick={() => setPage(totalPages)}
-                  title="Trang cuối"
-                  className="inline-flex items-center rounded-lg border border-stone-200 bg-white p-1.5 text-stone-700 hover:bg-stone-50 disabled:opacity-40"
-                >
-                  <ChevronsRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
+            <PaginationBar
+              page={safePage}
+              totalPages={totalPages}
+              totalItems={filtered.length}
+              pageSize={DEFAULT_PAGE_SIZE}
+              onPageChange={setPage}
+              itemLabel="thủ thuật"
+            />
           </>
         )}
       </div>

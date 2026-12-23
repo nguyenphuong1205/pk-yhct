@@ -22,7 +22,7 @@ import {
 } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { PasswordChecklist } from '../components/PasswordChecklist'
-import { translateAuthError, validateStrongPassword } from '../lib/format'
+import { checkLeakedPassword, translateAuthError, validateStrongPassword } from '../lib/format'
 import type { Clinic } from '../types/database'
 
 type AuthMode = 'login' | 'reset' | 'update-password'
@@ -169,6 +169,12 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
 
       setSubmitting(true)
       try {
+        const leakedErr = await checkLeakedPassword(newPassword)
+        if (leakedErr) {
+          setError(leakedErr)
+          return
+        }
+
         const { error: updateErr } = await supabase.auth.updateUser({
           password: newPassword,
         })
@@ -361,14 +367,14 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
         <div className="relative flex items-center gap-3.5">
           <img
             src={primaryClinic?.logo_url || '/logo-minh-quan.jpg'}
-            alt="Logo Phòng chẩn trị YHCT Minh Quân"
+            alt="Logo Minh Quân Care"
             className="h-14 w-14 rounded-full bg-white object-cover p-0.5 shadow-md ring-2 ring-white/30"
           />
           <div>
-            <p className="text-lg font-bold tracking-tight">
+            <p className="text-xl font-extrabold tracking-tight">Minh Quân Care</p>
+            <p className="text-xs text-emerald-200/85">
               {primaryClinic?.name || 'Phòng chẩn trị YHCT Minh Quân'}
             </p>
-            <p className="text-xs text-emerald-200/80">Hệ thống Quản lý Y học Cổ truyền</p>
           </div>
         </div>
 
@@ -412,13 +418,15 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
           <div className="mb-8 flex flex-col items-center text-center lg:hidden">
             <img
               src={primaryClinic?.logo_url || '/logo-minh-quan.jpg'}
-              alt="Logo Phòng chẩn trị YHCT Minh Quân"
+              alt="Logo Minh Quân Care"
               className="mb-3 h-18 w-18 rounded-full bg-white object-cover p-0.5 shadow-md ring-1 ring-stone-200"
             />
-            <h1 className="text-xl font-bold text-stone-900">
-              {primaryClinic?.name || 'Phòng chẩn trị YHCT Minh Quân'}
+            <h1 className="text-xl font-extrabold tracking-tight text-emerald-800">
+              Minh Quân Care
             </h1>
-            <p className="mt-1 text-sm text-stone-500">Hệ thống Quản lý Y học Cổ truyền</p>
+            <p className="mt-1 text-sm text-stone-500">
+              {primaryClinic?.name || 'Phòng chẩn trị YHCT Minh Quân'}
+            </p>
           </div>
 
           <div className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200/80 sm:p-8">
@@ -430,7 +438,7 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
                 </div>
               )}
               <h2 className="text-xl font-bold text-stone-900">
-                {mode === 'login' && 'Đăng nhập hệ thống'}
+                {mode === 'login' && 'Đăng nhập Minh Quân Care'}
                 {mode === 'reset' && 'Quên mật khẩu'}
                 {mode === 'update-password' && 'Đặt lại mật khẩu mới'}
               </h2>

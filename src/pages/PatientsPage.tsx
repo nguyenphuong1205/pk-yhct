@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
@@ -15,6 +15,7 @@ import {
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { Modal } from '../components/Modal'
+import { DEFAULT_PAGE_SIZE, PaginationBar, usePagination } from '../components/PaginationBar'
 import {
   CLINIC_ROOMS,
   checkPatientOpenDossier,
@@ -177,20 +178,28 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
     void loadPatients()
   }
 
-  const filtered = patients.filter((p) => {
+  const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return (
-      !q ||
-      p.full_name.toLowerCase().includes(q) ||
-      p.patient_code.toLowerCase().includes(q) ||
-      (p.phone ?? '').toLowerCase().includes(q) ||
-      (p.cccd ?? '').toLowerCase().includes(q) ||
-      (p.bhyt_number ?? '').toLowerCase().includes(q) ||
-      (p.workplace ?? '').toLowerCase().includes(q) ||
-      (p.tax_code ?? '').toLowerCase().includes(q) ||
-      (p.company_name ?? '').toLowerCase().includes(q)
+    return patients.filter(
+      (p) =>
+        !q ||
+        p.full_name.toLowerCase().includes(q) ||
+        p.patient_code.toLowerCase().includes(q) ||
+        (p.phone ?? '').toLowerCase().includes(q) ||
+        (p.cccd ?? '').toLowerCase().includes(q) ||
+        (p.bhyt_number ?? '').toLowerCase().includes(q) ||
+        (p.workplace ?? '').toLowerCase().includes(q) ||
+        (p.tax_code ?? '').toLowerCase().includes(q) ||
+        (p.company_name ?? '').toLowerCase().includes(q)
     )
-  })
+  }, [patients, search])
+
+  const {
+    page: safePage,
+    setPage,
+    totalPages,
+    pageItems,
+  } = usePagination(filtered, DEFAULT_PAGE_SIZE, search)
 
   if (viewMode === 'form' && user) {
     return (
@@ -271,7 +280,7 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100">
-                  {filtered.map((p) => (
+                  {pageItems.map((p) => (
                     <tr key={p.id} className="transition hover:bg-emerald-50/25">
                       <td className="px-5 py-3.5 font-mono text-xs font-semibold text-emerald-800">
                         {p.patient_code}
@@ -360,7 +369,7 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
 
             {/* Mobile Cards */}
             <div className="divide-y divide-stone-100 md:hidden">
-              {filtered.map((p) => (
+              {pageItems.map((p) => (
                 <div key={p.id} className="space-y-2.5 p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div>
@@ -428,6 +437,16 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
                 </div>
               ))}
             </div>
+
+            {/* Pagination Footer */}
+            <PaginationBar
+              page={safePage}
+              totalPages={totalPages}
+              totalItems={filtered.length}
+              pageSize={DEFAULT_PAGE_SIZE}
+              onPageChange={setPage}
+              itemLabel="bệnh nhân"
+            />
           </>
         )}
       </div>

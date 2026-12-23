@@ -19,6 +19,7 @@ import {
   ReceivePatientModal,
   createNewDossierForPatient,
 } from '../components/ClinicWorkbenchModals'
+import { DEFAULT_PAGE_SIZE, PaginationBar, usePagination } from '../components/PaginationBar'
 import type { NavKey } from '../components/Layout'
 import type { Herb, MedicalRecord, Patient } from '../types/database'
 
@@ -82,6 +83,20 @@ export function DashboardPage({
   const [overdueDossiers, setOverdueDossiers] = useState<OverdueDossierItem[]>([])
   const [lowHerbs, setLowHerbs] = useState<LowStockHerbItem[]>([])
   const [recentRecords, setRecentRecords] = useState<RecordWithPatient[]>([])
+
+  const {
+    page: overduePage,
+    setPage: setOverduePage,
+    totalPages: overdueTotalPages,
+    pageItems: pagedOverdueDossiers,
+  } = usePagination(overdueDossiers, DEFAULT_PAGE_SIZE)
+
+  const {
+    page: lowHerbPage,
+    setPage: setLowHerbPage,
+    totalPages: lowHerbTotalPages,
+    pageItems: pagedLowHerbs,
+  } = usePagination(lowHerbs, DEFAULT_PAGE_SIZE)
 
   const ensurePatientsLoaded = useCallback(async () => {
     if (patientsLoaded) return
@@ -474,7 +489,7 @@ export function DashboardPage({
             </div>
           ) : (
             <div className="space-y-3">
-              {overdueDossiers.map((item) => (
+              {pagedOverdueDossiers.map((item) => (
                 <div
                   key={item.patientId}
                   className="flex flex-col justify-between gap-3 rounded-xl border border-amber-200/80 bg-amber-50/25 p-3.5 transition hover:border-amber-300 hover:bg-amber-50/50 sm:flex-row sm:items-center"
@@ -530,6 +545,17 @@ export function DashboardPage({
                   </div>
                 </div>
               ))}
+              {overdueDossiers.length > DEFAULT_PAGE_SIZE && (
+                <PaginationBar
+                  page={overduePage}
+                  totalPages={overdueTotalPages}
+                  totalItems={overdueDossiers.length}
+                  pageSize={DEFAULT_PAGE_SIZE}
+                  onPageChange={setOverduePage}
+                  itemLabel="hồ sơ"
+                  className="mt-2 rounded-xl border border-stone-200"
+                />
+              )}
             </div>
           )}
         </section>
@@ -573,7 +599,7 @@ export function DashboardPage({
             </div>
           ) : (
             <div className="space-y-2.5">
-              {lowHerbs.map((herb) => (
+              {pagedLowHerbs.map((herb) => (
                 <div
                   key={herb.id}
                   className="flex items-center justify-between gap-3 rounded-xl border border-amber-200/80 bg-amber-50/40 px-3.5 py-2.5"
@@ -594,6 +620,18 @@ export function DashboardPage({
                   </span>
                 </div>
               ))}
+              {lowHerbs.length > DEFAULT_PAGE_SIZE && (
+                <PaginationBar
+                  page={lowHerbPage}
+                  totalPages={lowHerbTotalPages}
+                  totalItems={lowHerbs.length}
+                  pageSize={DEFAULT_PAGE_SIZE}
+                  onPageChange={setLowHerbPage}
+                  itemLabel="mục kho"
+                  compact
+                  className="mt-2 rounded-xl border border-stone-200"
+                />
+              )}
             </div>
           )}
         </section>

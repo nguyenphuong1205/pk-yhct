@@ -3,13 +3,18 @@ import type { FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import QRCode from 'qrcode'
 import {
+  AlertCircle,
   Ban,
+  CloudUpload,
   Download,
   FileCode2,
+  FileDown,
   FileSpreadsheet,
+  PenTool,
   Plus,
   Printer,
   Receipt,
+  RefreshCw,
   RotateCcw,
   Search,
   Send,
@@ -19,6 +24,7 @@ import {
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { Modal } from '../components/Modal'
+import { DEFAULT_PAGE_SIZE, PaginationBar, usePagination } from '../components/PaginationBar'
 import { PatientSearchSelect } from '../components/PatientSearchSelect'
 import { compareVi, formatCurrency, formatDate } from '../lib/format'
 import { usePrintPortal } from '../lib/printHelper'
@@ -32,7 +38,16 @@ import {
   generateLookupCode,
   getProviderLabel,
   numberToVietnameseWords,
+  resolveMinvoiceBaseUrl,
 } from '../lib/invoiceUtils'
+import {
+  deleteMinvoiceDraft,
+  downloadMinvoicePdf,
+  downloadMinvoiceXml,
+  publishInvoiceToMinvoice,
+  signInvoiceOnMinvoice,
+  syncInvoiceWithMinvoice,
+} from '../lib/minvoiceClient'
 import type {
   ClinicInvoiceSettings,
   Invoice,
@@ -598,6 +613,13 @@ export function InvoicesPage({
   // Preview & Print state
   const [previewInvoice, setPreviewInvoice] = useState<InvoiceWithItems | null>(null)
   const [printInvoice, setPrintInvoice] = useState<InvoiceWithItems | null>(null)
+  const [busyInvoiceId, setBusyInvoiceId] = useState<number | null>(null)
+  const [busyActionLabel, setBusyActionLabel] = useState<string>('')
+
+  const isMinvoiceActive = settings?.provider === 'minvoice'
+  const isMinvoiceReady = Boolean(
+    isMinvoiceActive && settings?.provider_username?.trim() && settings?.provider_has_password
+  )
 
   const loadAll = useCallback(async () => {
     setLoading(true)
@@ -901,8 +923,10 @@ export function InvoicesPage({
     try {
       let invoiceNumber = `CX-${Date.now().toString().slice(-6)}`
       let seriesToUse = invoiceSeries.trim().toUpperCase() || (invoiceType === '1C' ? '1C26TMQ' : '2C26TMQ')
+      const provider = settings?.provider || 'internal'
+      const useMinvoiceOnCreate = !asDraft && provider === 'minvoice'
 
-      if (!asDraft) {
+      if (!asDraft && !useMinvoiceOnCreate) {
         const { data: alloc, error: allocErr } = await supabase.rpc('allocate_next_invoice_number')
         if (allocErr) throw allocErr
         const parsed = alloc as { invoice_number?: string; invoice_series?: string } | null
@@ -915,9 +939,12 @@ export function InvoicesPage({
         }
       }
 
-      const provider = settings?.provider || 'internal'
       const syncStatus =
-        asDraft || provider === 'internal' ? 'Nội bộ' : 'Chưa đồng bộ CQT'
+        asDraft || provider === 'internal'
+          ? 'Nội bộ'
+          : useMinvoiceOnCreate
+            ? 'Đang gửi M-Invoice'
+            : 'Chưa đồng bộ CQT'
 
       const { data: insertedInv, error: invErr } = await supabase
         .from('invoices')
@@ -928,7 +955,7 @@ export function InvoicesPage({
           invoice_type: invoiceType,
           invoice_series: seriesToUse,
           invoice_number: invoiceNumber,
-          status: asDraft ? 'Chờ xuất' : 'Đã phát hành',
+          status: asDraft || useMinvoiceOnCreate ? 'Chờ xuất' : 'Đã phát hành',
           lookup_code: generateLookupCode(),
           provider,
           provider_sync_status: syncStatus,
@@ -978,6 +1005,14 @@ export function InvoicesPage({
 
       if (itemsErr) throw itemsErr
 
+      if (useMinvoiceOnCreate) {
+        const mvRes = await publishInvoiceToMinvoice(insertedInv.id)
+        setCreateOpen(false)
+        onNotify(mvRes.message || 'Đã gửi hóa đơn lên M-Invoice thành công!')
+        await loadAll()
+        return
+      }
+
       const fullCreated: InvoiceWithItems = {
         ...insertedInv,
         invoice_items: insertedItems ?? [],
@@ -1002,7 +1037,29 @@ export function InvoicesPage({
   }
 
   const handlePublishDraft = async (inv: InvoiceWithItems) => {
+    setBusyInvoiceId(inv.id)
+    setBusyActionLabel(isMinvoiceActive ? 'Đang gửi M-Invoice...' : 'Đang phát hành...')
     try {
+      if (isMinvoiceActive) {
+        if (!isMinvoiceReady) {
+          onNotify(
+            'Chưa cấu hình đầy đủ tài khoản & mật khẩu M-Invoice 2.0 trong Cài đặt phòng khám.',
+            'error'
+          )
+          return
+        }
+        // If already pushed as Chờ ký draft on M-Invoice, sign it directly
+        if (inv.external_invoice_id) {
+          const signRes = await signInvoiceOnMinvoice(inv.id)
+          onNotify(signRes.message || 'Đã ký số & gửi CQT thành công!')
+        } else {
+          const res = await publishInvoiceToMinvoice(inv.id)
+          onNotify(res.message || 'Đã đẩy hóa đơn lên M-Invoice thành công!')
+        }
+        await loadAll()
+        return
+      }
+
       const { data: alloc, error: allocErr } = await supabase.rpc('allocate_next_invoice_number')
       if (allocErr) throw allocErr
       const parsed = alloc as { invoice_number?: string } | null
@@ -1026,6 +1083,63 @@ export function InvoicesPage({
       await loadAll()
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Không thể phát hành hóa đơn.', 'error')
+      await loadAll()
+    } finally {
+      setBusyInvoiceId(null)
+      setBusyActionLabel('')
+    }
+  }
+
+  const handleSyncMinvoice = async (inv: InvoiceWithItems) => {
+    setBusyInvoiceId(inv.id)
+    setBusyActionLabel('Đang đồng bộ CQT...')
+    try {
+      const res = await syncInvoiceWithMinvoice(inv.id)
+      onNotify(res.message || 'Đã đồng bộ trạng thái M-Invoice.')
+      await loadAll()
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không thể đồng bộ M-Invoice.', 'error')
+    } finally {
+      setBusyInvoiceId(null)
+      setBusyActionLabel('')
+    }
+  }
+
+  const handleDownloadMinvoicePdf = async (inv: InvoiceWithItems) => {
+    setBusyInvoiceId(inv.id)
+    setBusyActionLabel('Đang tải PDF M-Invoice...')
+    try {
+      await downloadMinvoicePdf(inv.id, true)
+      onNotify('Đã mở bản PDF chính thức từ M-Invoice.')
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Không thể tải PDF chính thức từ M-Invoice.',
+        'error'
+      )
+    } finally {
+      setBusyInvoiceId(null)
+      setBusyActionLabel('')
+    }
+  }
+
+  const handleDownloadMinvoiceXml = async (inv: InvoiceWithItems) => {
+    if (!inv.external_invoice_id) {
+      downloadInvoiceXml(inv, inv.invoice_items ?? [])
+      return
+    }
+    setBusyInvoiceId(inv.id)
+    setBusyActionLabel('Đang tải XML M-Invoice...')
+    try {
+      await downloadMinvoiceXml(inv.id)
+      onNotify('Đã tải file XML chính thức từ M-Invoice.')
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Không thể tải XML chính thức từ M-Invoice.',
+        'error'
+      )
+    } finally {
+      setBusyInvoiceId(null)
+      setBusyActionLabel('')
     }
   }
 
@@ -1145,6 +1259,19 @@ export function InvoicesPage({
       return
     }
     if (!window.confirm(`Xóa hóa đơn chờ xuất "${inv.invoice_number}"?`)) return
+    if (inv.external_invoice_id && isMinvoiceReady) {
+      try {
+        await deleteMinvoiceDraft(inv.id)
+      } catch (err) {
+        onNotify(
+          err instanceof Error
+            ? `Không thể xóa bản Chờ ký trên M-Invoice: ${err.message}`
+            : 'Không thể xóa bản Chờ ký trên M-Invoice.',
+          'error'
+        )
+        return
+      }
+    }
     const { error } = await supabase.from('invoices').delete().eq('id', inv.id)
     if (error) {
       onNotify('Không thể xóa hóa đơn.', 'error')
@@ -1154,21 +1281,32 @@ export function InvoicesPage({
     await loadAll()
   }
 
-  const filtered = invoices.filter((inv) => {
-    const q = search.trim().toLowerCase()
-    const matchQ =
-      !q ||
-      inv.invoice_number.toLowerCase().includes(q) ||
-      inv.invoice_series.toLowerCase().includes(q) ||
-      inv.buyer_name.toLowerCase().includes(q) ||
-      (inv.buyer_company ?? '').toLowerCase().includes(q) ||
-      (inv.buyer_tax_code ?? '').toLowerCase().includes(q) ||
-      (inv.buyer_cccd ?? '').toLowerCase().includes(q) ||
-      inv.lookup_code.toLowerCase().includes(q)
-    const matchStatus = statusFilter === 'Tất cả' || inv.status === statusFilter
-    const matchType = typeFilter === 'Tất cả' || inv.invoice_type === typeFilter
-    return matchQ && matchStatus && matchType
-  })
+  const filtered = useMemo(
+    () =>
+      invoices.filter((inv) => {
+        const q = search.trim().toLowerCase()
+        const matchQ =
+          !q ||
+          inv.invoice_number.toLowerCase().includes(q) ||
+          inv.invoice_series.toLowerCase().includes(q) ||
+          inv.buyer_name.toLowerCase().includes(q) ||
+          (inv.buyer_company ?? '').toLowerCase().includes(q) ||
+          (inv.buyer_tax_code ?? '').toLowerCase().includes(q) ||
+          (inv.buyer_cccd ?? '').toLowerCase().includes(q) ||
+          inv.lookup_code.toLowerCase().includes(q)
+        const matchStatus = statusFilter === 'Tất cả' || inv.status === statusFilter
+        const matchType = typeFilter === 'Tất cả' || inv.invoice_type === typeFilter
+        return matchQ && matchStatus && matchType
+      }),
+    [invoices, search, statusFilter, typeFilter]
+  )
+
+  const {
+    page,
+    setPage,
+    totalPages,
+    pageItems,
+  } = usePagination(filtered, DEFAULT_PAGE_SIZE, `${search}|${statusFilter}|${typeFilter}`)
 
   const issuedInvoices = invoices.filter((i) => i.status === 'Đã phát hành')
   const pendingInvoicesCount = invoices.filter((i) => i.status === 'Chờ xuất').length
@@ -1238,6 +1376,54 @@ export function InvoicesPage({
           >
             Cài đặt ngay
           </button>
+        </div>
+      )}
+
+      {/* M-Invoice 2.0 Integration Status Banner */}
+      {!loading && isMinvoiceActive && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs ${
+            isMinvoiceReady
+              ? settings?.provider_is_sandbox
+                ? 'border-amber-200 bg-amber-50/70 text-amber-900'
+                : 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
+              : 'border-sky-200 bg-sky-50/70 text-sky-900'
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <CloudUpload className="h-4 w-4 shrink-0" />
+            <span className="font-semibold">
+              M-Invoice 2.0 ({settings?.provider_is_sandbox ? 'Môi trường Test / Sandbox' : 'Môi trường Thật / Production'})
+            </span>
+            <span className="font-mono text-[11px] opacity-80">
+              •{' '}
+              {resolveMinvoiceBaseUrl(
+                settings?.provider_api_url,
+                Boolean(settings?.provider_is_sandbox),
+                settings?.seller_tax_code
+              )}
+            </span>
+            {isMinvoiceReady ? (
+              <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-semibold">
+                {settings?.provider_issue_mode === 'save_draft'
+                  ? 'Chế độ: Đẩy Chờ ký (/Save)'
+                  : 'Chế độ: Phát hành & Ký ngay (/SaveSign)'}
+              </span>
+            ) : (
+              <span className="font-medium text-rose-700">
+                • Chờ nhập tài khoản &amp; mật khẩu API để kích hoạt
+              </span>
+            )}
+          </div>
+          {onNavigateSettings && (
+            <button
+              type="button"
+              onClick={onNavigateSettings}
+              className="rounded-lg border border-current/20 bg-white/80 px-3 py-1.5 font-semibold hover:bg-white"
+            >
+              Cấu hình M-Invoice →
+            </button>
+          )}
         </div>
       )}
 
@@ -1322,7 +1508,7 @@ export function InvoicesPage({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100">
-                  {filtered.map((inv) => (
+                  {pageItems.map((inv) => (
                     <tr
                       key={inv.id}
                       className={`transition hover:bg-emerald-50/25 ${
@@ -1378,18 +1564,73 @@ export function InvoicesPage({
                         >
                           {inv.status}
                         </span>
+                        {(inv.provider === 'minvoice' || inv.external_invoice_id) && (
+                          <p className="mt-1 text-[10px] font-medium text-sky-700">
+                            {inv.provider_sync_status}
+                          </p>
+                        )}
+                        {inv.external_last_error && (
+                          <p
+                            title={inv.external_last_error}
+                            className="mt-0.5 inline-flex max-w-[150px] items-center gap-0.5 truncate text-[10px] text-rose-600"
+                          >
+                            <AlertCircle className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{inv.external_last_error}</span>
+                          </p>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-5 py-3.5">
                         <div className="flex items-center justify-end gap-1">
                           {inv.status === 'Chờ xuất' && (
                             <button
                               type="button"
+                              disabled={busyInvoiceId === inv.id}
                               onClick={() => void handlePublishDraft(inv)}
-                              title="Phát hành chính thức"
-                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                              title={
+                                isMinvoiceActive
+                                  ? inv.external_invoice_id
+                                    ? 'Ký số & gửi CQT trên M-Invoice'
+                                    : 'Phát hành hóa đơn lên M-Invoice 2.0'
+                                  : 'Phát hành chính thức'
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
                             >
-                              <Send className="h-3.5 w-3.5" />
-                              Phát hành
+                              {busyInvoiceId === inv.id ? (
+                                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                              ) : inv.external_invoice_id ? (
+                                <PenTool className="h-3.5 w-3.5" />
+                              ) : (
+                                <Send className="h-3.5 w-3.5" />
+                              )}
+                              {busyInvoiceId === inv.id
+                                ? busyActionLabel || 'Đang xử lý...'
+                                : inv.external_invoice_id
+                                  ? 'Ký CQT'
+                                  : 'Phát hành'}
+                            </button>
+                          )}
+                          {(inv.external_invoice_id || inv.external_key_api) && (
+                            <button
+                              type="button"
+                              disabled={busyInvoiceId === inv.id}
+                              onClick={() => void handleSyncMinvoice(inv)}
+                              title="Đồng bộ trạng thái & mã CQT từ M-Invoice"
+                              className="rounded-lg p-1.5 text-stone-500 hover:bg-sky-50 hover:text-sky-700 disabled:opacity-50"
+                            >
+                              <RefreshCw
+                                className={`h-4 w-4 ${busyInvoiceId === inv.id ? 'animate-spin' : ''}`}
+                              />
+                            </button>
+                          )}
+                          {inv.external_invoice_id && (
+                            <button
+                              type="button"
+                              disabled={busyInvoiceId === inv.id}
+                              onClick={() => void handleDownloadMinvoicePdf(inv)}
+                              title="Xem / Tải PDF chính thức từ M-Invoice"
+                              className="rounded-lg p-1.5 text-stone-500 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50"
+                            >
+                              <FileDown className="h-4 w-4" />
                             </button>
                           )}
                           <button
@@ -1402,9 +1643,14 @@ export function InvoicesPage({
                           </button>
                           <button
                             type="button"
-                            onClick={() => downloadInvoiceXml(inv, inv.invoice_items ?? [])}
-                            title="Tải XML chuẩn NĐ123/TT78"
-                            className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-sky-700"
+                            disabled={busyInvoiceId === inv.id}
+                            onClick={() => void handleDownloadMinvoiceXml(inv)}
+                            title={
+                              inv.external_invoice_id
+                                ? 'Tải XML chính thức từ M-Invoice'
+                                : 'Tải XML chuẩn NĐ123/TT78'
+                            }
+                            className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 hover:text-sky-700 disabled:opacity-50"
                           >
                             <FileCode2 className="h-4 w-4" />
                           </button>
@@ -1451,7 +1697,7 @@ export function InvoicesPage({
 
             {/* Mobile List */}
             <div className="divide-y divide-stone-100 md:hidden">
-              {filtered.map((inv) => (
+              {pageItems.map((inv) => (
                 <div
                   key={inv.id}
                   className={`space-y-2 p-4 ${inv.status === 'Đã hủy' ? 'opacity-65' : ''}`}
@@ -1524,6 +1770,15 @@ export function InvoicesPage({
                 </div>
               ))}
             </div>
+
+            <PaginationBar
+              page={page}
+              totalPages={totalPages}
+              totalItems={filtered.length}
+              pageSize={DEFAULT_PAGE_SIZE}
+              onPageChange={setPage}
+              itemLabel="hóa đơn"
+            />
           </>
         )}
       </div>
@@ -1915,14 +2170,52 @@ export function InvoicesPage({
                 {previewInvoice.status === 'Chờ xuất' && (
                   <button
                     type="button"
+                    disabled={busyInvoiceId === previewInvoice.id}
                     onClick={async () => {
                       await handlePublishDraft(previewInvoice)
                       setPreviewInvoice(null)
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-800"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
                   >
-                    <Send className="h-4 w-4" />
-                    Phát hành HĐĐT
+                    {busyInvoiceId === previewInvoice.id ? (
+                      <RefreshCw className="h-4 w-4 animate-spin" />
+                    ) : previewInvoice.external_invoice_id ? (
+                      <PenTool className="h-4 w-4" />
+                    ) : (
+                      <Send className="h-4 w-4" />
+                    )}
+                    {previewInvoice.external_invoice_id
+                      ? 'Ký số & Gửi CQT (M-Invoice)'
+                      : isMinvoiceActive
+                        ? 'Phát hành lên M-Invoice'
+                        : 'Phát hành HĐĐT'}
+                  </button>
+                )}
+                {(previewInvoice.external_invoice_id || previewInvoice.external_key_api) && (
+                  <button
+                    type="button"
+                    disabled={busyInvoiceId === previewInvoice.id}
+                    onClick={async () => {
+                      await handleSyncMinvoice(previewInvoice)
+                      setPreviewInvoice(null)
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-white px-3.5 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-50 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-4 w-4 ${busyInvoiceId === previewInvoice.id ? 'animate-spin' : ''}`}
+                    />
+                    Đồng bộ CQT
+                  </button>
+                )}
+                {previewInvoice.external_invoice_id && (
+                  <button
+                    type="button"
+                    disabled={busyInvoiceId === previewInvoice.id}
+                    onClick={() => void handleDownloadMinvoicePdf(previewInvoice)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-800 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"
+                  >
+                    <FileDown className="h-4 w-4" />
+                    PDF chính thức (M-Invoice)
                   </button>
                 )}
                 <button
@@ -1935,13 +2228,14 @@ export function InvoicesPage({
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    downloadInvoiceXml(previewInvoice, previewInvoice.invoice_items ?? [])
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100"
+                  disabled={busyInvoiceId === previewInvoice.id}
+                  onClick={() => void handleDownloadMinvoiceXml(previewInvoice)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-50"
                 >
                   <FileCode2 className="h-4 w-4" />
-                  Tải XML (NĐ123/TT78)
+                  {previewInvoice.external_invoice_id
+                    ? 'Tải XML (M-Invoice)'
+                    : 'Tải XML (NĐ123/TT78)'}
                 </button>
               </div>
               {previewInvoice.status === 'Đã hủy' &&

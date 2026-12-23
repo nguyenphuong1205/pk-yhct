@@ -17,12 +17,40 @@ export const INVOICE_PAYMENT_METHODS = ['Tiền mặt', 'Chuyển khoản', 'TM/
 
 export const INVOICE_PROVIDERS = [
   { value: 'internal', label: 'Phát hành nội bộ (Bản thể hiện PDF + Xuất XML NĐ123)' },
+  { value: 'minvoice', label: 'M-Invoice 2.0 (Tích hợp API trực tiếp)' },
   { value: 'misa', label: 'MISA meInvoice' },
   { value: 'viettel', label: 'Viettel S-Invoice' },
   { value: 'vnpt', label: 'VNPT Invoice' },
   { value: 'easyinvoice', label: 'EasyInvoice (SoftDreams)' },
   { value: 'bkav', label: 'BKAV eHoadon' },
 ] as const
+
+export const MINVOICE_SANDBOX_URL = 'https://0106026495-999.minvoice.site'
+
+export const MINVOICE_ISSUE_MODES = [
+  {
+    value: 'save_sign',
+    label: 'Phát hành & Ký gửi CQT ngay (/SaveSign)',
+    description: 'Tạo, ký số mềm/máy tính tiền và gửi thẳng CQT trong 1 bước',
+  },
+  {
+    value: 'save_draft',
+    label: 'Đẩy lên M-Invoice ở trạng thái Chờ ký (/Save)',
+    description: 'Tạo hóa đơn Chờ ký trên M-Invoice để kiểm tra hoặc ký bằng USB Token / bấm Ký sau',
+  },
+] as const
+
+export function resolveMinvoiceBaseUrl(
+  customApiUrl: string | null | undefined,
+  isSandbox: boolean,
+  sellerTaxCode: string | null | undefined
+): string {
+  const trimmed = (customApiUrl ?? '').trim().replace(/\/+$/, '')
+  if (trimmed) return trimmed
+  if (isSandbox) return MINVOICE_SANDBOX_URL
+  const cleanMst = (sellerTaxCode ?? '').replace(/[^0-9-]/g, '')
+  return cleanMst ? `https://${cleanMst}.minvoice.app` : 'https://<MST>.minvoice.app'
+}
 
 export function getProviderLabel(provider: string): string {
   return INVOICE_PROVIDERS.find((p) => p.value === provider)?.label ?? provider

@@ -2,13 +2,16 @@ import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   Building2,
+  CheckCircle2,
   Eye,
   EyeOff,
   KeyRound,
   LogOut,
   Mail,
   MapPin,
+  PlugZap,
   Receipt,
+  RefreshCw,
   Save,
   ShieldCheck,
   User,
@@ -18,14 +21,27 @@ import {
 import { createEphemeralAuthClient, getRememberMe, supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { Modal } from '../components/Modal'
+import { DEFAULT_PAGE_SIZE, PaginationBar, usePagination } from '../components/PaginationBar'
 import { PasswordChecklist } from '../components/PasswordChecklist'
 import {
   STAFF_ROLES,
+  checkLeakedPassword,
   compareVi,
   translateAuthError,
   validateStrongPassword,
 } from '../lib/format'
-import { INVOICE_PROVIDERS, INVOICE_TYPES, VAT_RATES } from '../lib/invoiceUtils'
+import {
+  INVOICE_PROVIDERS,
+  INVOICE_TYPES,
+  MINVOICE_ISSUE_MODES,
+  VAT_RATES,
+  resolveMinvoiceBaseUrl,
+} from '../lib/invoiceUtils'
+import {
+  saveMinvoiceCredentials,
+  testMinvoiceConnection,
+  type MinvoiceSeriesItem,
+} from '../lib/minvoiceClient'
 import { VIETNAM_BANKS, resolveBankBin } from '../lib/vietQr'
 import type { Clinic, Profile } from '../types/database'
 
@@ -53,6 +69,14 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
   // E-Invoice & Provider settings
   const [invoiceSettingsId, setInvoiceSettingsId] = useState<number | null>(null)
   const [savingInvoiceSettings, setSavingInvoiceSettings] = useState(false)
+  const [minvoicePassword, setMinvoicePassword] = useState('')
+  const [showMinvoicePassword, setShowMinvoicePassword] = useState(false)
+  const [testingMinvoice, setTestingMinvoice] = useState(false)
+  const [minvoiceSeriesList, setMinvoiceSeriesList] = useState<MinvoiceSeriesItem[]>([])
+  const [minvoiceTestResult, setMinvoiceTestResult] = useState<{
+    ok: boolean
+    message: string
+  } | null>(null)
   const [invoiceSettingsForm, setInvoiceSettingsForm] = useState({
     seller_name: 'Phòng chẩn trị YHCT Minh Quân',
     seller_tax_code: '',
@@ -61,20 +85,30 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
     seller_email: '',
     bank_account: '',
     bank_name: '',
-    invoice_type: '2C',
-    invoice_series: '2C26TMQ',
+    invoice_type: '1C',
+    invoice_series: '1C26MMQ',
     next_invoice_number: '1',
     default_vat_rate: 'KCT',
     provider: 'internal',
     provider_api_url: '',
     provider_username: '',
+    provider_branch_code: 'VP',
+    provider_issue_mode: 'save_sign',
     provider_template_code: '',
     provider_is_sandbox: true,
+    provider_has_password: false,
+    provider_last_tested_at: null as string | null,
   })
 
   // Clinic staff management
   const [staffList, setStaffList] = useState<Profile[]>([])
   const [loadingStaff, setLoadingStaff] = useState(true)
+  const {
+    page: staffPage,
+    setPage: setStaffPage,
+    totalPages: staffTotalPages,
+    pageItems: pagedStaffList,
+  } = usePagination(staffList, DEFAULT_PAGE_SIZE)
   const [createUserOpen, setCreateUserOpen] = useState(false)
   const [creatingUser, setCreatingUser] = useState(false)
   const [showNewPassword, setShowNewPassword] = useState(false)
@@ -134,15 +168,19 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
           seller_email: data.seller_email ?? '',
           bank_account: data.bank_account ?? '',
           bank_name: data.bank_name ?? '',
-          invoice_type: data.invoice_type || '2C',
-          invoice_series: data.invoice_series || '2C26TMQ',
+          invoice_type: data.invoice_type || '1C',
+          invoice_series: data.invoice_series || '1C26MMQ',
           next_invoice_number: String(data.next_invoice_number || 1),
           default_vat_rate: data.default_vat_rate || 'KCT',
           provider: data.provider || 'internal',
           provider_api_url: data.provider_api_url ?? '',
           provider_username: data.provider_username ?? '',
+          provider_branch_code: data.provider_branch_code || 'VP',
+          provider_issue_mode: data.provider_issue_mode || 'save_sign',
           provider_template_code: data.provider_template_code ?? '',
           provider_is_sandbox: data.provider_is_sandbox,
+          provider_has_password: Boolean(data.provider_has_password),
+          provider_last_tested_at: data.provider_last_tested_at ?? null,
         })
       })
     void loadStaff()
@@ -232,12 +270,15 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
         bank_account: invoiceSettingsForm.bank_account.trim() || null,
         bank_name: invoiceSettingsForm.bank_name.trim() || null,
         invoice_type: invoiceSettingsForm.invoice_type,
-        invoice_series: invoiceSettingsForm.invoice_series.trim().toUpperCase() || '2C26TMQ',
+        invoice_series: invoiceSettingsForm.invoice_series.trim().toUpperCase() || '1C26MMQ',
         next_invoice_number: Math.max(1, Number(invoiceSettingsForm.next_invoice_number) || 1),
         default_vat_rate: invoiceSettingsForm.default_vat_rate,
         provider: invoiceSettingsForm.provider,
         provider_api_url: invoiceSettingsForm.provider_api_url.trim() || null,
         provider_username: invoiceSettingsForm.provider_username.trim() || null,
+        provider_branch_code: invoiceSettingsForm.provider_branch_code.trim() || 'VP',
+        provider_issue_mode:
+          invoiceSettingsForm.provider_issue_mode === 'save_draft' ? 'save_draft' : 'save_sign',
         provider_template_code: invoiceSettingsForm.provider_template_code.trim() || null,
         provider_is_sandbox: invoiceSettingsForm.provider_is_sandbox,
       }
@@ -258,6 +299,15 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
         if (data) setInvoiceSettingsId(data.id)
       }
 
+      if (invoiceSettingsForm.provider === 'minvoice' && minvoicePassword.trim()) {
+        const credRes = await saveMinvoiceCredentials(minvoicePassword.trim(), false)
+        setMinvoicePassword('')
+        setInvoiceSettingsForm((prev) => ({
+          ...prev,
+          provider_has_password: credRes.hasPassword,
+        }))
+      }
+
       onNotify('Đã lưu cấu hình Hóa đơn điện tử thành công.')
     } catch (err) {
       onNotify(
@@ -266,6 +316,47 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
       )
     } finally {
       setSavingInvoiceSettings(false)
+    }
+  }
+
+  const handleTestMinvoiceConnection = async () => {
+    if (!isManager) {
+      onNotify('Chỉ tài khoản Quản lý mới có quyền kiểm tra kết nối M-Invoice.', 'error')
+      return
+    }
+    if (!invoiceSettingsForm.provider_username.trim()) {
+      onNotify('Vui lòng nhập Tên đăng nhập API M-Invoice trước khi kiểm tra.', 'error')
+      return
+    }
+    if (!minvoicePassword.trim() && !invoiceSettingsForm.provider_has_password) {
+      onNotify('Vui lòng nhập Mật khẩu API M-Invoice để kiểm tra kết nối.', 'error')
+      return
+    }
+
+    setTestingMinvoice(true)
+    setMinvoiceTestResult(null)
+    try {
+      const res = await testMinvoiceConnection({
+        isSandbox: invoiceSettingsForm.provider_is_sandbox,
+        apiUrl: invoiceSettingsForm.provider_api_url.trim() || undefined,
+        taxCode: invoiceSettingsForm.seller_tax_code.trim() || undefined,
+        username: invoiceSettingsForm.provider_username.trim(),
+        password: minvoicePassword.trim() || undefined,
+        branchCode: invoiceSettingsForm.provider_branch_code.trim() || 'VP',
+      })
+      setMinvoiceSeriesList(res.series ?? [])
+      setMinvoiceTestResult({ ok: true, message: res.message || 'Kết nối M-Invoice thành công!' })
+      setInvoiceSettingsForm((prev) => ({
+        ...prev,
+        provider_last_tested_at: new Date().toISOString(),
+      }))
+      onNotify(res.message || 'Kết nối M-Invoice 2.0 thành công!')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Không thể kết nối M-Invoice.'
+      setMinvoiceTestResult({ ok: false, message: msg })
+      onNotify(msg, 'error')
+    } finally {
+      setTestingMinvoice(false)
     }
   }
 
@@ -347,6 +438,12 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
 
     setChangingPassword(true)
     try {
+      const leakedErr = await checkLeakedPassword(passwordForm.newPassword)
+      if (leakedErr) {
+        onNotify(leakedErr, 'error')
+        return
+      }
+
       // Verify current password without touching active session
       const verifyClient = createEphemeralAuthClient()
       const { error: verifyErr } = await verifyClient.auth.signInWithPassword({
@@ -409,6 +506,12 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
 
     setCreatingUser(true)
     try {
+      const leakedErr = await checkLeakedPassword(newUserForm.password)
+      if (leakedErr) {
+        onNotify(leakedErr, 'error')
+        return
+      }
+
       const { error } = await supabase.rpc('create_clinic_user', {
         p_email: newUserForm.email.trim(),
         p_password: newUserForm.password,
@@ -580,8 +683,7 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
                 Cấu hình Hóa đơn điện tử &amp; Nhà cung cấp
               </h2>
               <p className="text-xs text-stone-500">
-                Thông tin đơn vị xuất HĐĐT (NĐ123/TT78) và khung kết nối API MISA / Viettel / VNPT
-                / EasyInvoice
+                Thông tin đơn vị xuất HĐĐT (NĐ123/TT78/NĐ70) và tích hợp trực tiếp API M-Invoice 2.0
               </p>
             </div>
           </div>
@@ -628,7 +730,7 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-medium text-stone-700">
                 Địa chỉ trên hóa đơn
@@ -655,6 +757,21 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
                 onChange={(e) =>
                   setInvoiceSettingsForm({ ...invoiceSettingsForm, seller_phone: e.target.value })
                 }
+                className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600 disabled:bg-stone-50 disabled:text-stone-600"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-stone-700">
+                Email trên hóa đơn
+              </label>
+              <input
+                type="email"
+                disabled={!isManager}
+                value={invoiceSettingsForm.seller_email}
+                onChange={(e) =>
+                  setInvoiceSettingsForm({ ...invoiceSettingsForm, seller_email: e.target.value })
+                }
+                placeholder="email@phongkham.vn"
                 className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600 disabled:bg-stone-50 disabled:text-stone-600"
               />
             </div>
@@ -828,7 +945,269 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
               </div>
             </div>
 
-            {invoiceSettingsForm.provider !== 'internal' && (
+            {invoiceSettingsForm.provider === 'minvoice' && (
+              <div className="space-y-3.5 border-t border-stone-200/80 pt-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex rounded-xl border border-stone-200 bg-white p-0.5 text-xs">
+                    <button
+                      type="button"
+                      disabled={!isManager}
+                      onClick={() =>
+                        setInvoiceSettingsForm({
+                          ...invoiceSettingsForm,
+                          provider_is_sandbox: true,
+                        })
+                      }
+                      className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                        invoiceSettingsForm.provider_is_sandbox
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'text-stone-600 hover:bg-stone-50'
+                      }`}
+                    >
+                      Môi trường Test (Sandbox)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!isManager}
+                      onClick={() =>
+                        setInvoiceSettingsForm({
+                          ...invoiceSettingsForm,
+                          provider_is_sandbox: false,
+                        })
+                      }
+                      className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                        !invoiceSettingsForm.provider_is_sandbox
+                          ? 'bg-emerald-700 text-white'
+                          : 'text-stone-600 hover:bg-stone-50'
+                      }`}
+                    >
+                      Môi trường Thật (Production)
+                    </button>
+                  </div>
+                  <span className="font-mono text-[11px] text-stone-500">
+                    Domain API:{' '}
+                    <strong className="text-stone-800">
+                      {resolveMinvoiceBaseUrl(
+                        invoiceSettingsForm.provider_api_url,
+                        invoiceSettingsForm.provider_is_sandbox,
+                        invoiceSettingsForm.seller_tax_code
+                      )}
+                    </strong>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-stone-700">
+                      Tên đăng nhập M-Invoice <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!isManager}
+                      autoComplete="off"
+                      value={invoiceSettingsForm.provider_username}
+                      onChange={(e) =>
+                        setInvoiceSettingsForm({
+                          ...invoiceSettingsForm,
+                          provider_username: e.target.value,
+                        })
+                      }
+                      placeholder="Username do M-Invoice cấp"
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600 disabled:bg-stone-50"
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex items-center justify-between gap-1">
+                      <label className="block text-xs font-medium text-stone-700">
+                        Mật khẩu API M-Invoice
+                      </label>
+                      {invoiceSettingsForm.provider_has_password && (
+                        <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                          Đã lưu
+                        </span>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <input
+                        type={showMinvoicePassword ? 'text' : 'password'}
+                        disabled={!isManager}
+                        autoComplete="new-password"
+                        value={minvoicePassword}
+                        onChange={(e) => setMinvoicePassword(e.target.value)}
+                        placeholder={
+                          invoiceSettingsForm.provider_has_password
+                            ? '•••••••• (để trống nếu giữ nguyên)'
+                            : 'Nhập mật khẩu API M-Invoice'
+                        }
+                        className="w-full rounded-xl border border-stone-200 bg-white py-2 pl-3 pr-9 text-xs outline-none focus:border-emerald-600 disabled:bg-stone-50"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowMinvoicePassword((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
+                        aria-label="Hiện/ẩn mật khẩu"
+                      >
+                        {showMinvoicePassword ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-stone-700">
+                      Mã đơn vị cơ sở (ma_dvcs)
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!isManager}
+                      value={invoiceSettingsForm.provider_branch_code}
+                      onChange={(e) =>
+                        setInvoiceSettingsForm({
+                          ...invoiceSettingsForm,
+                          provider_branch_code: e.target.value,
+                        })
+                      }
+                      placeholder="VP"
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 font-mono text-xs uppercase outline-none focus:border-emerald-600 disabled:bg-stone-50"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-stone-700">
+                      Chế độ phát hành mặc định
+                    </label>
+                    <select
+                      disabled={!isManager}
+                      value={invoiceSettingsForm.provider_issue_mode}
+                      onChange={(e) =>
+                        setInvoiceSettingsForm({
+                          ...invoiceSettingsForm,
+                          provider_issue_mode: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600 disabled:bg-stone-50"
+                    >
+                      {MINVOICE_ISSUE_MODES.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-stone-700">
+                      Custom API Endpoint (tùy chọn — để trống dùng mặc định)
+                    </label>
+                    <input
+                      type="url"
+                      disabled={!isManager}
+                      value={invoiceSettingsForm.provider_api_url}
+                      onChange={(e) =>
+                        setInvoiceSettingsForm({
+                          ...invoiceSettingsForm,
+                          provider_api_url: e.target.value,
+                        })
+                      }
+                      placeholder={
+                        invoiceSettingsForm.provider_is_sandbox
+                          ? 'https://0106026495-999.minvoice.site'
+                          : 'https://0319341967.minvoice.app'
+                      }
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 font-mono text-xs outline-none focus:border-emerald-600 disabled:bg-stone-50"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isManager && (
+                      <button
+                        type="button"
+                        disabled={testingMinvoice}
+                        onClick={() => void handleTestMinvoiceConnection()}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-800 transition hover:bg-sky-100 disabled:opacity-60"
+                      >
+                        {testingMinvoice ? (
+                          <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <PlugZap className="h-3.5 w-3.5" />
+                        )}
+                        {testingMinvoice
+                          ? 'Đang kiểm tra kết nối...'
+                          : 'Kiểm tra kết nối & Tải ký hiệu'}
+                      </button>
+                    )}
+                    {invoiceSettingsForm.provider_last_tested_at && (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Đã kết nối thành công gần nhất:{' '}
+                        {new Date(invoiceSettingsForm.provider_last_tested_at).toLocaleString('vi-VN')}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[11px] text-stone-500">
+                    Mật khẩu API được lưu riêng ở tầng máy chủ Supabase, không gửi về trình duyệt.
+                  </span>
+                </div>
+
+                {minvoiceTestResult && (
+                  <div
+                    className={`rounded-xl px-3.5 py-2.5 text-xs ${
+                      minvoiceTestResult.ok
+                        ? 'border border-emerald-200 bg-emerald-50 text-emerald-900'
+                        : 'border border-rose-200 bg-rose-50 text-rose-800'
+                    }`}
+                  >
+                    <p className="font-semibold">{minvoiceTestResult.message}</p>
+                    {minvoiceTestResult.ok && minvoiceSeriesList.length > 0 && (
+                      <div className="mt-2">
+                        <p className="mb-1.5 text-[11px] text-emerald-800">
+                          Bấm vào ký hiệu bên dưới để áp dụng làm Ký hiệu hóa đơn mặc định:
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {minvoiceSeriesList.map((s, idx) => {
+                            const code = s.khhdon || s.value
+                            const isSelected =
+                              invoiceSettingsForm.invoice_series.toUpperCase() ===
+                              code.toUpperCase()
+                            return (
+                              <button
+                                key={`${code}-${idx}`}
+                                type="button"
+                                onClick={() => {
+                                  const nextType = code.startsWith('2') ? '2C' : '1C'
+                                  setInvoiceSettingsForm((prev) => ({
+                                    ...prev,
+                                    invoice_type: nextType,
+                                    invoice_series: code.toUpperCase(),
+                                  }))
+                                  onNotify(`Đã chọn ký hiệu ${code} (${s.invoiceTypeName || nextType}).`)
+                                }}
+                                className={`rounded-lg px-2.5 py-1 font-mono text-[11px] font-semibold transition ${
+                                  isSelected
+                                    ? 'bg-emerald-700 text-white'
+                                    : 'border border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100'
+                                }`}
+                              >
+                                {code}
+                                {s.invoiceTypeName ? ` • ${s.invoiceTypeName}` : ''}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {invoiceSettingsForm.provider !== 'internal' &&
+              invoiceSettingsForm.provider !== 'minvoice' && (
               <div className="space-y-3 border-t border-stone-200/80 pt-3">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div className="sm:col-span-2">
@@ -886,8 +1265,7 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
                     <span>Chạy ở chế độ thử nghiệm (Sandbox)</span>
                   </label>
                   <span className="text-[11px] text-stone-500">
-                    * Secret/Password API sẽ lưu bảo mật trong Supabase Edge Function Secrets khi
-                    kích hoạt đồng bộ CQT.
+                    * Khung kết nối chờ tích hợp nhà cung cấp này.
                   </span>
                 </div>
               </div>
@@ -951,8 +1329,9 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
             Chưa có tài khoản nhân sự nào.
           </div>
         ) : (
-          <div className="divide-y divide-stone-100 rounded-xl border border-stone-200/80">
-            {staffList.map((member) => {
+          <div className="overflow-hidden rounded-xl border border-stone-200/80">
+            <div className="divide-y divide-stone-100">
+              {pagedStaffList.map((member) => {
               const isMe = member.id === user?.id
               return (
                 <div
@@ -1000,6 +1379,17 @@ export function SettingsPage({ onNotify }: SettingsPageProps) {
                 </div>
               )
             })}
+            </div>
+            {staffList.length > DEFAULT_PAGE_SIZE && (
+              <PaginationBar
+                page={staffPage}
+                totalPages={staffTotalPages}
+                totalItems={staffList.length}
+                pageSize={DEFAULT_PAGE_SIZE}
+                onPageChange={setStaffPage}
+                itemLabel="nhân sự"
+              />
+            )}
           </div>
         )}
       </section>
