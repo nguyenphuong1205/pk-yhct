@@ -1584,7 +1584,7 @@ export function OutpatientChartModal({
                         />
                       </div>
                       <p className="text-xs font-bold text-stone-800">
-                        Thầy thuốc khám bệnh, chữa bệnh
+                        Y/Bác sĩ điều trị
                       </p>
                       <p className="mt-0.5 text-[11px] italic text-stone-400">(Ký, ghi rõ họ tên)</p>
                       <div className="my-2 flex h-14 w-full items-center justify-center">
@@ -2149,7 +2149,7 @@ export function OutpatientChartModal({
                         />
                       </div>
                       <p className="text-xs font-bold text-stone-800">
-                        Thầy thuốc khám bệnh, chữa bệnh
+                        Y/Bác sĩ điều trị
                       </p>
                       <p className="mt-0.5 text-[11px] italic text-stone-400">(Ký, ghi rõ họ tên)</p>
                       <div className="my-2 flex h-14 w-full items-center justify-center">
@@ -2434,7 +2434,7 @@ export function OutpatientChartModal({
                         />
                       </div>
                       <p className="text-xs font-bold text-stone-800">
-                        Thầy thuốc khám bệnh, chữa bệnh
+                        Y/Bác sĩ điều trị
                       </p>
                       <p className="mt-0.5 text-[11px] italic text-stone-400">(Ký, ghi rõ họ tên)</p>
                       <div className="my-2 flex h-14 w-full items-center justify-center">

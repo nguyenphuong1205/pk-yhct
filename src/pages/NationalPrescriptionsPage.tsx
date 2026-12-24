@@ -294,7 +294,7 @@ function NationalPrescriptionDocument({ rx }: { rx: NationalPrescriptionWithItem
           <p className="italic">
             Ngày {day} tháng {month} năm {year}
           </p>
-          <p className="font-bold uppercase">Bác sĩ / Y sĩ khám bệnh</p>
+          <p className="font-bold">Y/Bác sĩ điều trị</p>
           <p className="italic">(Ký, ghi rõ họ tên)</p>
           <div className="print-signature-slot">
             {doctorSignature && (

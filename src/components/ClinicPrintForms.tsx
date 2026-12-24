@@ -319,7 +319,7 @@ export function IndicationSlipPrint({ record, clinic, profile }: PrintProps) {
           <p className="italic">
             Ngày {day} tháng {month} năm {year}
           </p>
-          <p className="mt-0.5 font-bold">Bác sĩ điều trị</p>
+          <p className="mt-0.5 font-bold">Y/Bác sĩ điều trị</p>
           <p className="text-[10.5px] italic">(Ký, họ tên)</p>
           <div className="my-0.5 flex h-12 items-center justify-center">
             {doctorSignature && (
@@ -817,7 +817,7 @@ export function PrescriptionSlipPrint({
           <p>
             {hh} giờ {mm} phút, ngày {day} tháng {month} năm {year}
           </p>
-          <p className="mt-0.5 font-bold">Người kê đơn</p>
+          <p className="mt-0.5 font-bold">Y/Bác sĩ điều trị</p>
           <p className="italic">(ký và ghi rõ họ tên)</p>
           <div className="my-0.5 flex h-12 items-center justify-center">
             {doctorSignature && (
