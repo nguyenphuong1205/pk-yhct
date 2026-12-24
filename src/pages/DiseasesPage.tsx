@@ -806,7 +806,7 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
                   <Database className="h-3.5 w-3.5" />
                   {syncMode === 'save' && syncProgress
                     ? `${syncProgress.done.toLocaleString('vi-VN')}/${syncProgress.total.toLocaleString('vi-VN')}`
-                    : 'Lưu CSDL'}
+                    : 'Lưu'}
                 </button>
                 <button
                   type="button"
@@ -1227,7 +1227,7 @@ export function DiseasesPage({ onNotify }: DiseasesPageProps) {
                 disabled={saving}
                 className="rounded-xl bg-blue-600 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
               >
-                {saving ? 'Đang lưu...' : 'Lưu thay đổi'}
+                {saving ? 'Đang lưu...' : 'Lưu'}
               </button>
             )}
           </div>

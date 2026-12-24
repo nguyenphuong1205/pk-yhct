@@ -48,6 +48,53 @@ export type Database = {
         }
         Relationships: []
       }
+      clinic_rooms: {
+        Row: {
+          clinic_id: number
+          created_at: string
+          description: string | null
+          id: number
+          is_active: boolean
+          name: string
+          room_code: string
+          sort_order: number
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          clinic_id?: number
+          created_at?: string
+          description?: string | null
+          id?: never
+          is_active?: boolean
+          name: string
+          room_code: string
+          sort_order?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Update: {
+          clinic_id?: number
+          created_at?: string
+          description?: string | null
+          id?: never
+          is_active?: boolean
+          name?: string
+          room_code?: string
+          sort_order?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'clinic_rooms_clinic_id_fkey'
+            columns: ['clinic_id']
+            isOneToOne: false
+            referencedRelation: 'clinics'
+            referencedColumns: ['id']
+          },
+        ]
+      }
       appointments: {
         Row: {
           appointment_at: string
@@ -1776,6 +1823,12 @@ export type Database = {
         }
         Returns: Json
       }
+      sync_prescription_stock: {
+        Args: {
+          p_medical_record_id: number
+        }
+        Returns: Json
+      }
     }
     Enums: {
       [_ in never]: never
@@ -1787,6 +1840,7 @@ export type Database = {
 }
 
 export type Clinic = Database['public']['Tables']['clinics']['Row']
+export type ClinicRoom = Database['public']['Tables']['clinic_rooms']['Row']
 export type Profile = Database['public']['Tables']['profiles']['Row']
 export type Patient = Database['public']['Tables']['patients']['Row']
 export type Appointment = Database['public']['Tables']['appointments']['Row']

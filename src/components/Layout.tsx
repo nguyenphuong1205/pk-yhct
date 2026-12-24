@@ -1,14 +1,18 @@
-import { useEffect, useState } from 'react'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import {
   Activity,
   BookOpen,
   BriefcaseMedical,
+  Building2,
   ChevronDown,
   ChevronRight,
   ClipboardList,
   Database,
+  Eye,
+  EyeOff,
   FileHeart,
+  KeyRound,
   Leaf,
   LayoutDashboard,
   LogOut,
@@ -18,11 +22,21 @@ import {
   Receipt,
   ScrollText,
   Settings,
+  User,
   Users,
   X,
 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
+import { createEphemeralAuthClient, supabase } from '../lib/supabase'
+import {
+  checkLeakedPassword,
+  translateAuthError,
+  validateStrongPassword,
+} from '../lib/format'
+import { useClinicRooms } from '../lib/clinicRooms'
 import { useDoctorSignatures } from '../lib/signatureUtils'
+import { Modal } from './Modal'
+import { PasswordChecklist } from './PasswordChecklist'
 
 export type NavKey =
   | 'dashboard'
@@ -38,6 +52,9 @@ export type NavKey =
   | 'formulas'
   | 'signatures'
   | 'settings'
+  | 'clinic_rooms'
+  | 'clinic_users'
+  | 'user_profile'
 
 interface NavItem {
   key: NavKey
@@ -51,8 +68,7 @@ const TOP_NAV_ITEMS: NavItem[] = [
   { key: 'patients', label: 'Bệnh nhân', icon: Users },
 ]
 
-const CLINIC_SUB_ITEMS: NavItem[] = [
-  { key: 'records', label: 'Phòng khám YHCT', icon: ClipboardList, parentLabel: 'Phòng khám' },
+const CLINIC_STATIC_SUB_ITEMS: NavItem[] = [
   {
     key: 'national_prescriptions',
     label: 'Đơn thuốc quốc gia',
@@ -75,6 +91,27 @@ const DATA_SUB_ITEMS: NavItem[] = [
   { key: 'signatures', label: 'Chữ ký', icon: PenTool, parentLabel: 'Dữ liệu' },
 ]
 
+const SETTINGS_SUB_ITEMS: NavItem[] = [
+  {
+    key: 'settings',
+    label: 'Cấu hình HĐĐT',
+    icon: Receipt,
+    parentLabel: 'Cài đặt phòng khám',
+  },
+  {
+    key: 'clinic_rooms',
+    label: 'Quản lý phòng khám',
+    icon: Building2,
+    parentLabel: 'Cài đặt phòng khám',
+  },
+  {
+    key: 'clinic_users',
+    label: 'Quản lý người dùng',
+    icon: Users,
+    parentLabel: 'Cài đặt phòng khám',
+  },
+]
+
 const SETTINGS_NAV_ITEM: NavItem = {
   key: 'settings',
   label: 'Cài đặt phòng khám',
@@ -83,28 +120,52 @@ const SETTINGS_NAV_ITEM: NavItem = {
 
 const ALL_NAV_ITEMS: NavItem[] = [
   ...TOP_NAV_ITEMS,
-  ...CLINIC_SUB_ITEMS,
+  ...CLINIC_STATIC_SUB_ITEMS,
   ...MIDDLE_NAV_ITEMS,
   ...DATA_SUB_ITEMS,
-  SETTINGS_NAV_ITEM,
+  ...SETTINGS_SUB_ITEMS,
 ]
 
 interface LayoutProps {
   activeNav: NavKey
+  activeClinicRoom: string
   onSelectNav: (nav: NavKey) => void
+  onSelectClinicRoom: (roomName: string) => void
+  onNotify?: (message: string, type?: 'success' | 'error') => void
   children: ReactNode
 }
 
-export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
-  const { profile, clinic, user, signOut } = useAuth()
-  // Warm clinic doctor signatures cache early so print portals render them immediately
+export function Layout({
+  activeNav,
+  activeClinicRoom,
+  onSelectNav,
+  onSelectClinicRoom,
+  onNotify,
+  children,
+}: LayoutProps) {
+  const { profile, clinic, user, isManager, signOut } = useAuth()
+  // Warm clinic doctor signatures & active clinic rooms cache early
   useDoctorSignatures(clinic?.id)
+  const { activeRooms } = useClinicRooms(clinic?.id)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
-  const isClinicSectionActive = CLINIC_SUB_ITEMS.some((item) => item.key === activeNav)
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
+  const accountMenuRef = useRef<HTMLDivElement | null>(null)
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false)
+  const [changingPassword, setChangingPassword] = useState(false)
+  const [showChangePassword, setShowChangePassword] = useState(false)
+  const [passwordForm, setPasswordForm] = useState({
+    currentPassword: '',
+    newPassword: '',
+    confirmNewPassword: '',
+  })
+  const isClinicSectionActive =
+    activeNav === 'records' || CLINIC_STATIC_SUB_ITEMS.some((item) => item.key === activeNav)
   const [clinicMenuOpen, setClinicMenuOpen] = useState(isClinicSectionActive)
   const isDataSectionActive = DATA_SUB_ITEMS.some((item) => item.key === activeNav)
   const [dataMenuOpen, setDataMenuOpen] = useState(isDataSectionActive)
+  const isSettingsSectionActive = SETTINGS_SUB_ITEMS.some((item) => item.key === activeNav)
+  const [settingsMenuOpen, setSettingsMenuOpen] = useState(isSettingsSectionActive)
 
   useEffect(() => {
     if (isClinicSectionActive) {
@@ -118,13 +179,114 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
     }
   }, [isDataSectionActive])
 
-  const currentNav = ALL_NAV_ITEMS.find((n) => n.key === activeNav) ?? TOP_NAV_ITEMS[0]
+  useEffect(() => {
+    if (isSettingsSectionActive) {
+      setSettingsMenuOpen(true)
+    }
+  }, [isSettingsSectionActive])
+
+  useEffect(() => {
+    if (!accountMenuOpen) return
+    const handlePointerDown = (e: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAccountMenuOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [accountMenuOpen])
+
+  const openChangePasswordModal = () => {
+    setAccountMenuOpen(false)
+    setPasswordForm({
+      currentPassword: '',
+      newPassword: '',
+      confirmNewPassword: '',
+    })
+    setShowChangePassword(false)
+    setChangePasswordOpen(true)
+  }
+
+  const handleChangeOwnPassword = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!user?.email) return
+
+    if (!passwordForm.currentPassword) {
+      onNotify?.('Vui lòng nhập mật khẩu hiện tại.', 'error')
+      return
+    }
+    const pwdError = validateStrongPassword(passwordForm.newPassword)
+    if (pwdError) {
+      onNotify?.(pwdError, 'error')
+      return
+    }
+    if (passwordForm.newPassword !== passwordForm.confirmNewPassword) {
+      onNotify?.('Mật khẩu xác nhận không khớp.', 'error')
+      return
+    }
+
+    setChangingPassword(true)
+    try {
+      const leakedErr = await checkLeakedPassword(passwordForm.newPassword)
+      if (leakedErr) {
+        onNotify?.(leakedErr, 'error')
+        return
+      }
+
+      const verifyClient = createEphemeralAuthClient()
+      const { error: verifyErr } = await verifyClient.auth.signInWithPassword({
+        email: user.email,
+        password: passwordForm.currentPassword,
+      })
+      if (verifyErr) {
+        onNotify?.('Mật khẩu hiện tại không chính xác.', 'error')
+        return
+      }
+      await verifyClient.auth.signOut()
+
+      const { error: updateErr } = await supabase.auth.updateUser({
+        password: passwordForm.newPassword,
+      })
+      if (updateErr) throw updateErr
+
+      setChangePasswordOpen(false)
+      onNotify?.('Đã đổi mật khẩu thành công!')
+    } catch (err) {
+      onNotify?.(
+        translateAuthError(err instanceof Error ? err.message : 'Không thể đổi mật khẩu.'),
+        'error'
+      )
+    } finally {
+      setChangingPassword(false)
+    }
+  }
+
+  const currentNav: { label: string; parentLabel?: string } =
+    activeNav === 'records'
+      ? { label: activeClinicRoom || activeRooms[0]?.name || 'Phòng khám YHCT 01', parentLabel: 'Phòng khám' }
+      : activeNav === 'user_profile'
+        ? { label: 'Thông tin người dùng' }
+        : activeNav === 'settings' && !isManager
+          ? { label: 'Cài đặt phòng khám' }
+          : ALL_NAV_ITEMS.find((n) => n.key === activeNav) ?? TOP_NAV_ITEMS[0]
   const clinicName = clinic?.name || profile?.clinic_name || 'Phòng chẩn trị YHCT Minh Quân'
   const clinicLogo = clinic?.logo_url || '/logo-minh-quan.jpg'
   const doctorName = profile?.full_name || user?.email?.split('@')[0] || 'Bác sĩ YHCT'
 
   const handleNavClick = (key: NavKey) => {
     onSelectNav(key)
+    setMobileMenuOpen(false)
+  }
+
+  const handleRoomClick = (roomName: string) => {
+    onSelectClinicRoom(roomName)
     setMobileMenuOpen(false)
   }
 
@@ -162,11 +324,10 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
               key={item.key}
               type="button"
               onClick={() => handleNavClick(item.key)}
-              className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
-                active
+              className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${active
                   ? 'bg-emerald-700 text-white shadow-sm'
                   : 'text-stone-600 hover:bg-emerald-50/70 hover:text-emerald-900'
-              }`}
+                }`}
             >
               <Icon className={`h-4.5 w-4.5 shrink-0 ${active ? 'text-emerald-100' : 'text-stone-400'}`} />
               <span className="truncate">{item.label}</span>
@@ -179,17 +340,15 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
           <button
             type="button"
             onClick={() => setClinicMenuOpen((prev) => !prev)}
-            className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
-              isClinicSectionActive
+            className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${isClinicSectionActive
                 ? 'bg-emerald-50 text-emerald-900'
                 : 'text-stone-600 hover:bg-emerald-50/70 hover:text-emerald-900'
-            }`}
+              }`}
           >
             <span className="flex min-w-0 items-center gap-3">
               <ClipboardList
-                className={`h-4.5 w-4.5 shrink-0 ${
-                  isClinicSectionActive ? 'text-emerald-700' : 'text-stone-400'
-                }`}
+                className={`h-4.5 w-4.5 shrink-0 ${isClinicSectionActive ? 'text-emerald-700' : 'text-stone-400'
+                  }`}
               />
               <span className="truncate">Phòng khám</span>
             </span>
@@ -202,7 +361,27 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
 
           {clinicMenuOpen && (
             <div className="ml-4 space-y-1 border-l border-stone-200/80 pl-2.5">
-              {CLINIC_SUB_ITEMS.map((sub) => {
+              {activeRooms.map((room) => {
+                const active = activeNav === 'records' && activeClinicRoom === room.name
+                return (
+                  <button
+                    key={room.id}
+                    type="button"
+                    onClick={() => handleRoomClick(room.name)}
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium transition ${active
+                        ? 'bg-emerald-700 text-white shadow-sm'
+                        : 'text-stone-600 hover:bg-emerald-50/70 hover:text-emerald-900'
+                      }`}
+                  >
+                    <ClipboardList
+                      className={`h-4 w-4 shrink-0 ${active ? 'text-emerald-100' : 'text-stone-400'
+                        }`}
+                    />
+                    <span className="truncate">{room.name}</span>
+                  </button>
+                )
+              })}
+              {CLINIC_STATIC_SUB_ITEMS.map((sub) => {
                 const SubIcon = sub.icon
                 const active = activeNav === sub.key
                 return (
@@ -210,16 +389,14 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
                     key={sub.key}
                     type="button"
                     onClick={() => handleNavClick(sub.key)}
-                    className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium transition ${
-                      active
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium transition ${active
                         ? 'bg-emerald-700 text-white shadow-sm'
                         : 'text-stone-600 hover:bg-emerald-50/70 hover:text-emerald-900'
-                    }`}
+                      }`}
                   >
                     <SubIcon
-                      className={`h-4 w-4 shrink-0 ${
-                        active ? 'text-emerald-100' : 'text-stone-400'
-                      }`}
+                      className={`h-4 w-4 shrink-0 ${active ? 'text-emerald-100' : 'text-stone-400'
+                        }`}
                     />
                     <span className="truncate">{sub.label}</span>
                   </button>
@@ -237,11 +414,10 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
               key={item.key}
               type="button"
               onClick={() => handleNavClick(item.key)}
-              className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
-                active
+              className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${active
                   ? 'bg-emerald-700 text-white shadow-sm'
                   : 'text-stone-600 hover:bg-emerald-50/70 hover:text-emerald-900'
-              }`}
+                }`}
             >
               <Icon className={`h-4.5 w-4.5 shrink-0 ${active ? 'text-emerald-100' : 'text-stone-400'}`} />
               <span className="truncate">{item.label}</span>
@@ -254,17 +430,15 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
           <button
             type="button"
             onClick={() => setDataMenuOpen((prev) => !prev)}
-            className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
-              isDataSectionActive
+            className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${isDataSectionActive
                 ? 'bg-emerald-50 text-emerald-900'
                 : 'text-stone-600 hover:bg-emerald-50/70 hover:text-emerald-900'
-            }`}
+              }`}
           >
             <span className="flex min-w-0 items-center gap-3">
               <Database
-                className={`h-4.5 w-4.5 shrink-0 ${
-                  isDataSectionActive ? 'text-emerald-700' : 'text-stone-400'
-                }`}
+                className={`h-4.5 w-4.5 shrink-0 ${isDataSectionActive ? 'text-emerald-700' : 'text-stone-400'
+                  }`}
               />
               <span className="truncate">Dữ liệu</span>
             </span>
@@ -285,16 +459,14 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
                     key={sub.key}
                     type="button"
                     onClick={() => handleNavClick(sub.key)}
-                    className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium transition ${
-                      active
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium transition ${active
                         ? 'bg-emerald-700 text-white shadow-sm'
                         : 'text-stone-600 hover:bg-emerald-50/70 hover:text-emerald-900'
-                    }`}
+                      }`}
                   >
                     <SubIcon
-                      className={`h-4 w-4 shrink-0 ${
-                        active ? 'text-emerald-100' : 'text-stone-400'
-                      }`}
+                      className={`h-4 w-4 shrink-0 ${active ? 'text-emerald-100' : 'text-stone-400'
+                        }`}
                     />
                     <span className="truncate">{sub.label}</span>
                   </button>
@@ -304,28 +476,79 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
           )}
         </div>
 
-        {/* Settings */}
-        {(() => {
-          const SettingsIcon = SETTINGS_NAV_ITEM.icon
-          const active = activeNav === SETTINGS_NAV_ITEM.key
-          return (
+        {/* Settings (Collapsible with "Quản lý phòng khám" for Manager only) */}
+        {isManager ? (
+          <div className="space-y-1">
             <button
-              key={SETTINGS_NAV_ITEM.key}
               type="button"
-              onClick={() => handleNavClick(SETTINGS_NAV_ITEM.key)}
-              className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
-                active
-                  ? 'bg-emerald-700 text-white shadow-sm'
+              onClick={() => setSettingsMenuOpen((prev) => !prev)}
+              className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${isSettingsSectionActive
+                  ? 'bg-emerald-50 text-emerald-900'
                   : 'text-stone-600 hover:bg-emerald-50/70 hover:text-emerald-900'
-              }`}
+                }`}
             >
-              <SettingsIcon
-                className={`h-4.5 w-4.5 shrink-0 ${active ? 'text-emerald-100' : 'text-stone-400'}`}
-              />
-              <span className="truncate">{SETTINGS_NAV_ITEM.label}</span>
+              <span className="flex min-w-0 items-center gap-3">
+                <Settings
+                  className={`h-4.5 w-4.5 shrink-0 ${isSettingsSectionActive ? 'text-emerald-700' : 'text-stone-400'
+                    }`}
+                />
+                <span className="truncate">Quản lý</span>
+              </span>
+              {settingsMenuOpen ? (
+                <ChevronDown className="h-4 w-4 shrink-0 text-stone-400" />
+              ) : (
+                <ChevronRight className="h-4 w-4 shrink-0 text-stone-400" />
+              )}
             </button>
-          )
-        })()}
+
+            {settingsMenuOpen && (
+              <div className="ml-4 space-y-1 border-l border-stone-200/80 pl-2.5">
+                {SETTINGS_SUB_ITEMS.map((sub) => {
+                  const SubIcon = sub.icon
+                  const active = activeNav === sub.key
+                  return (
+                    <button
+                      key={sub.key}
+                      type="button"
+                      onClick={() => handleNavClick(sub.key)}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium transition ${active
+                          ? 'bg-emerald-700 text-white shadow-sm'
+                          : 'text-stone-600 hover:bg-emerald-50/70 hover:text-emerald-900'
+                        }`}
+                    >
+                      <SubIcon
+                        className={`h-4 w-4 shrink-0 ${active ? 'text-emerald-100' : 'text-stone-400'
+                          }`}
+                      />
+                      <span className="truncate">{sub.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          (() => {
+            const SettingsIcon = SETTINGS_NAV_ITEM.icon
+            const active = activeNav === SETTINGS_NAV_ITEM.key
+            return (
+              <button
+                key={SETTINGS_NAV_ITEM.key}
+                type="button"
+                onClick={() => handleNavClick(SETTINGS_NAV_ITEM.key)}
+                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${active
+                    ? 'bg-emerald-700 text-white shadow-sm'
+                    : 'text-stone-600 hover:bg-emerald-50/70 hover:text-emerald-900'
+                  }`}
+              >
+                <SettingsIcon
+                  className={`h-4.5 w-4.5 shrink-0 ${active ? 'text-emerald-100' : 'text-stone-400'}`}
+                />
+                <span className="truncate">{SETTINGS_NAV_ITEM.label}</span>
+              </button>
+            )
+          })()
+        )}
       </nav>
 
       <div className="border-t border-stone-200/80 p-3">
@@ -409,16 +632,82 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
               <span className="h-2 w-2 rounded-full bg-emerald-500" />
               Kết nối Supabase
             </span>
-            <button
-              type="button"
-              onClick={() => onSelectNav('settings')}
-              className="flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 text-sm font-medium text-stone-700 transition hover:bg-stone-50"
-            >
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-100 text-xs font-bold text-emerald-800">
-                {doctorName.charAt(0).toUpperCase()}
-              </span>
-              <span className="hidden max-w-32 truncate sm:inline">{doctorName}</span>
-            </button>
+            <div ref={accountMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setAccountMenuOpen((prev) => !prev)}
+                aria-expanded={accountMenuOpen}
+                aria-haspopup="menu"
+                className={`flex items-center gap-2 rounded-xl border bg-white px-2.5 py-1.5 text-sm font-medium text-stone-700 transition hover:bg-stone-50 ${
+                  accountMenuOpen ? 'border-emerald-500 ring-2 ring-emerald-500/15' : 'border-stone-200'
+                }`}
+              >
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-100 text-xs font-bold text-emerald-800">
+                  {doctorName.charAt(0).toUpperCase()}
+                </span>
+                <span className="hidden max-w-36 truncate sm:inline">{doctorName}</span>
+                <ChevronDown
+                  className={`hidden h-3.5 w-3.5 text-stone-400 transition sm:block ${
+                    accountMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {accountMenuOpen && (
+                <div className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-xl">
+                  <div className="border-b border-stone-100 bg-stone-50/70 px-4 py-3.5">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-sm font-bold text-emerald-800">
+                        {doctorName.charAt(0).toUpperCase()}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <p className="truncate text-sm font-bold text-stone-900">{doctorName}</p>
+                          <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 ring-1 ring-emerald-200/80">
+                            {profile?.role || 'Bác sĩ'}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-xs text-stone-500">{user?.email}</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1 p-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountMenuOpen(false)
+                        onSelectNav('user_profile')
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-stone-700 transition hover:bg-stone-100"
+                    >
+                      <User className="h-4 w-4 text-stone-500" />
+                      Thông tin người dùng
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openChangePasswordModal}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-stone-700 transition hover:bg-emerald-50 hover:text-emerald-800"
+                    >
+                      <KeyRound className="h-4 w-4 text-emerald-700" />
+                      Đổi mật khẩu
+                    </button>
+                    <button
+                      type="button"
+                      disabled={signingOut}
+                      onClick={() => {
+                        setAccountMenuOpen(false)
+                        void handleSignOut()
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-rose-700 transition hover:bg-rose-50 disabled:opacity-60"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      {signingOut ? 'Đang đăng xuất...' : 'Đăng xuất khỏi hệ thống'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
@@ -432,6 +721,97 @@ export function Layout({ activeNav, onSelectNav, children }: LayoutProps) {
           {children}
         </main>
       </div>
+
+      {/* Change Own Password Modal */}
+      <Modal
+        open={changePasswordOpen}
+        onClose={() => setChangePasswordOpen(false)}
+        title="Đổi mật khẩu đăng nhập"
+        subtitle={`Cập nhật mật khẩu mới cho tài khoản ${user?.email ?? ''}`}
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleChangeOwnPassword} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-sm font-medium text-stone-700">
+              Mật khẩu hiện tại <span className="text-rose-500">*</span>
+            </label>
+            <div className="relative">
+              <input
+                type={showChangePassword ? 'text' : 'password'}
+                required
+                autoComplete="current-password"
+                value={passwordForm.currentPassword}
+                onChange={(e) =>
+                  setPasswordForm({ ...passwordForm, currentPassword: e.target.value })
+                }
+                placeholder="Nhập mật khẩu hiện tại"
+                className="w-full rounded-xl border border-stone-200 py-2 pl-3.5 pr-10 text-sm outline-none focus:border-emerald-600"
+              />
+              <button
+                type="button"
+                onClick={() => setShowChangePassword((prev) => !prev)}
+                aria-label={showChangePassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
+              >
+                {showChangePassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-sm font-medium text-stone-700">
+              Mật khẩu mới <span className="text-rose-500">*</span>
+            </label>
+            <input
+              type={showChangePassword ? 'text' : 'password'}
+              required
+              minLength={8}
+              autoComplete="new-password"
+              value={passwordForm.newPassword}
+              onChange={(e) => setPasswordForm({ ...passwordForm, newPassword: e.target.value })}
+              placeholder="Tối thiểu 8 ký tự"
+              className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+            />
+            <PasswordChecklist password={passwordForm.newPassword} />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-sm font-medium text-stone-700">
+              Xác nhận mật khẩu mới <span className="text-rose-500">*</span>
+            </label>
+            <input
+              type={showChangePassword ? 'text' : 'password'}
+              required
+              minLength={8}
+              autoComplete="new-password"
+              value={passwordForm.confirmNewPassword}
+              onChange={(e) =>
+                setPasswordForm({ ...passwordForm, confirmNewPassword: e.target.value })
+              }
+              placeholder="Nhập lại mật khẩu mới"
+              className="w-full rounded-xl border border-stone-200 px-3.5 py-2 text-sm outline-none focus:border-emerald-600"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2.5 border-t border-stone-200 pt-4">
+            <button
+              type="button"
+              onClick={() => setChangePasswordOpen(false)}
+              className="rounded-xl border border-stone-200 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              disabled={changingPassword}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+            >
+              <KeyRound className="h-4 w-4" />
+              {changingPassword ? 'Đang lưu...' : 'Lưu'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   )
 }

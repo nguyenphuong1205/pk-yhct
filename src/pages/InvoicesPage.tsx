@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import QRCode from 'qrcode'
@@ -7,6 +7,7 @@ import {
   Ban,
   CloudUpload,
   Download,
+  ExternalLink,
   FileCode2,
   FileDown,
   FileSpreadsheet,
@@ -39,6 +40,7 @@ import {
   getProviderLabel,
   numberToVietnameseWords,
   resolveMinvoiceBaseUrl,
+  resolveMinvoicePortalUrl,
 } from '../lib/invoiceUtils'
 import {
   deleteMinvoiceDraft,
@@ -47,6 +49,7 @@ import {
   publishInvoiceToMinvoice,
   signInvoiceOnMinvoice,
   syncInvoiceWithMinvoice,
+  syncPendingMinvoiceBatch,
 } from '../lib/minvoiceClient'
 import type {
   ClinicInvoiceSettings,
@@ -1105,6 +1108,126 @@ export function InvoicesPage({
     }
   }
 
+  const [syncingAll, setSyncingAll] = useState(false)
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('mq_minvoice_auto_sync')
+      return saved === null ? true : saved === '1'
+    } catch {
+      return true
+    }
+  })
+  const [lastAutoSyncAt, setLastAutoSyncAt] = useState<Date | null>(null)
+  const syncInFlightRef = useRef(false)
+  const lastSyncTsRef = useRef(0)
+
+  const toggleAutoSync = () => {
+    setAutoSyncEnabled((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem('mq_minvoice_auto_sync', next ? '1' : '0')
+      } catch {
+        // ignore storage error
+      }
+      return next
+    })
+  }
+
+  const isUsbDraftMode = isMinvoiceActive && settings?.provider_issue_mode === 'save_draft'
+  const minvoicePortalUrl = resolveMinvoicePortalUrl(
+    Boolean(settings?.provider_is_sandbox),
+    settings?.seller_tax_code
+  )
+  const syncableMinvoiceInvoices = useMemo(
+    () =>
+      invoices.filter(
+        (i) =>
+          i.provider === 'minvoice' &&
+          Boolean(i.external_invoice_id) &&
+          i.status !== 'Đã hủy' &&
+          (i.status === 'Chờ xuất' ||
+            !i.cqt_code ||
+            (i.external_status_code != null && i.external_status_code !== 4))
+      ),
+    [invoices]
+  )
+
+  const runMinvoiceBatchSync = useCallback(
+    async (manual = false) => {
+      if (!isMinvoiceReady) return
+      if (syncInFlightRef.current) return
+      if (!manual && syncableMinvoiceInvoices.length === 0) return
+      if (!manual && Date.now() - lastSyncTsRef.current < 8000) return
+
+      syncInFlightRef.current = true
+      setSyncingAll(true)
+      try {
+        const res = await syncPendingMinvoiceBatch()
+        lastSyncTsRef.current = Date.now()
+        setLastAutoSyncAt(new Date())
+
+        if (res.updatedCount > 0) {
+          await loadAll()
+          onNotify(
+            res.newlyIssuedCount > 0
+              ? `Tự động đồng bộ M-Invoice: ${res.newlyIssuedCount} hóa đơn đã ký số & phát hành!`
+              : res.newlyCqtCount > 0
+                ? `Tự động đồng bộ M-Invoice: đã nhận mã CQT cho ${res.newlyCqtCount} hóa đơn.`
+                : res.message || `Đã đồng bộ ${res.updatedCount} hóa đơn từ M-Invoice.`
+          )
+        } else if (manual) {
+          onNotify(res.message || 'Đã kiểm tra đồng bộ — chưa có thay đổi mới từ M-Invoice.')
+        }
+      } catch (err) {
+        if (manual) {
+          onNotify(
+            err instanceof Error ? err.message : 'Không thể đồng bộ hàng loạt từ M-Invoice.',
+            'error'
+          )
+        }
+      } finally {
+        syncInFlightRef.current = false
+        setSyncingAll(false)
+      }
+    },
+    [isMinvoiceReady, syncableMinvoiceInvoices.length, loadAll, onNotify]
+  )
+
+  // Auto-sync on tab return (focus / visibilitychange) + every 20s while pending M-Invoice invoices exist
+  useEffect(() => {
+    if (!autoSyncEnabled || !isMinvoiceReady || syncableMinvoiceInvoices.length === 0) return
+
+    const triggerIfVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void runMinvoiceBatchSync(false)
+      }
+    }
+
+    // Check shortly after entering page / pushing a draft
+    const initialTimer = window.setTimeout(triggerIfVisible, 1500)
+    // Poll every 20s while page is visible and pending invoices remain
+    const intervalId = window.setInterval(triggerIfVisible, 20_000)
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void runMinvoiceBatchSync(false)
+      }
+    }
+    const onFocus = () => {
+      void runMinvoiceBatchSync(false)
+    }
+
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('focus', onFocus)
+
+    return () => {
+      window.clearTimeout(initialTimer)
+      window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [autoSyncEnabled, isMinvoiceReady, syncableMinvoiceInvoices.length, runMinvoiceBatchSync])
+
   const handleDownloadMinvoicePdf = async (inv: InvoiceWithItems) => {
     setBusyInvoiceId(inv.id)
     setBusyActionLabel('Đang tải PDF M-Invoice...')
@@ -1405,9 +1528,9 @@ export function InvoicesPage({
             </span>
             {isMinvoiceReady ? (
               <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-semibold">
-                {settings?.provider_issue_mode === 'save_draft'
-                  ? 'Chế độ: Đẩy Chờ ký (/Save)'
-                  : 'Chế độ: Phát hành & Ký ngay (/SaveSign)'}
+                {isUsbDraftMode
+                  ? 'Chế độ: USB Token — Đẩy Chờ ký (/Save)'
+                  : 'Chế độ: HSM/Cloud — Phát hành & Ký ngay (/SaveSign)'}
               </span>
             ) : (
               <span className="font-medium text-rose-700">
@@ -1415,15 +1538,71 @@ export function InvoicesPage({
               </span>
             )}
           </div>
-          {onNavigateSettings && (
-            <button
-              type="button"
-              onClick={onNavigateSettings}
-              className="rounded-lg border border-current/20 bg-white/80 px-3 py-1.5 font-semibold hover:bg-white"
-            >
-              Cấu hình M-Invoice →
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {isMinvoiceReady && (
+              <>
+                <button
+                  type="button"
+                  onClick={toggleAutoSync}
+                  title="Tự động đồng bộ trạng thái & mã CQT khi quay lại tab hoặc mỗi 20 giây"
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                    autoSyncEnabled
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                      : 'border-stone-300 bg-white text-stone-600 hover:bg-stone-50'
+                  }`}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      autoSyncEnabled
+                        ? syncingAll || syncableMinvoiceInvoices.length > 0
+                          ? 'animate-pulse bg-emerald-500'
+                          : 'bg-emerald-500'
+                        : 'bg-stone-400'
+                    }`}
+                  />
+                  Tự động đồng bộ: {autoSyncEnabled ? 'BẬT' : 'TẮT'}
+                  {lastAutoSyncAt && autoSyncEnabled && (
+                    <span className="font-mono text-[10px] opacity-75">
+                      ({lastAutoSyncAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })})
+                    </span>
+                  )}
+                </button>
+                {isUsbDraftMode && (
+                  <a
+                    href={minvoicePortalUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-700 px-3 py-1.5 font-semibold text-white hover:bg-amber-800"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Mở M-Invoice ký USB
+                  </a>
+                )}
+                {syncableMinvoiceInvoices.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={syncingAll}
+                    onClick={() => void runMinvoiceBatchSync(true)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-white px-3 py-1.5 font-semibold text-sky-800 hover:bg-sky-50 disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${syncingAll ? 'animate-spin' : ''}`} />
+                    {syncingAll
+                      ? 'Đang đồng bộ...'
+                      : `Đồng bộ ngay (${syncableMinvoiceInvoices.length})`}
+                  </button>
+                )}
+              </>
+            )}
+            {onNavigateSettings && (
+              <button
+                type="button"
+                onClick={onNavigateSettings}
+                className="rounded-lg border border-current/20 bg-white/80 px-3 py-1.5 font-semibold hover:bg-white"
+              >
+                Cấu hình M-Invoice →
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1582,34 +1761,66 @@ export function InvoicesPage({
                       <td className="whitespace-nowrap px-5 py-3.5">
                         <div className="flex items-center justify-end gap-1">
                           {inv.status === 'Chờ xuất' && (
-                            <button
-                              type="button"
-                              disabled={busyInvoiceId === inv.id}
-                              onClick={() => void handlePublishDraft(inv)}
-                              title={
-                                isMinvoiceActive
-                                  ? inv.external_invoice_id
-                                    ? 'Ký số & gửi CQT trên M-Invoice'
-                                    : 'Phát hành hóa đơn lên M-Invoice 2.0'
-                                  : 'Phát hành chính thức'
-                              }
-                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
-                            >
-                              {busyInvoiceId === inv.id ? (
-                                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                              ) : inv.external_invoice_id ? (
-                                <PenTool className="h-3.5 w-3.5" />
-                              ) : (
-                                <Send className="h-3.5 w-3.5" />
-                              )}
-                              {busyInvoiceId === inv.id
-                                ? busyActionLabel || 'Đang xử lý...'
-                                : inv.external_invoice_id
-                                  ? 'Ký CQT'
-                                  : 'Phát hành'}
-                            </button>
+                            isUsbDraftMode && inv.external_invoice_id ? (
+                              <>
+                                <a
+                                  href={minvoicePortalUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  title="Mở cổng M-Invoice để cắm USB Token ký số hóa đơn này"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100"
+                                >
+                                  <ExternalLink className="h-3.5 w-3.5" />
+                                  Ký USB
+                                </a>
+                                <button
+                                  type="button"
+                                  disabled={busyInvoiceId === inv.id}
+                                  onClick={() => void handleSyncMinvoice(inv)}
+                                  title="Đồng bộ trạng thái & mã CQT sau khi đã ký USB trên M-Invoice"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 ring-1 ring-sky-200 hover:bg-sky-100 disabled:opacity-50"
+                                >
+                                  <RefreshCw
+                                    className={`h-3.5 w-3.5 ${busyInvoiceId === inv.id ? 'animate-spin' : ''}`}
+                                  />
+                                  Đồng bộ
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busyInvoiceId === inv.id}
+                                onClick={() => void handlePublishDraft(inv)}
+                                title={
+                                  isMinvoiceActive
+                                    ? inv.external_invoice_id
+                                      ? 'Ký số & gửi CQT trên M-Invoice'
+                                      : isUsbDraftMode
+                                        ? 'Đẩy hóa đơn lên M-Invoice ở trạng thái Chờ ký (dùng USB Token ký)'
+                                        : 'Phát hành hóa đơn lên M-Invoice 2.0'
+                                    : 'Phát hành chính thức'
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                              >
+                                {busyInvoiceId === inv.id ? (
+                                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                                ) : inv.external_invoice_id ? (
+                                  <PenTool className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Send className="h-3.5 w-3.5" />
+                                )}
+                                {busyInvoiceId === inv.id
+                                  ? busyActionLabel || 'Đang xử lý...'
+                                  : inv.external_invoice_id
+                                    ? 'Ký CQT'
+                                    : isUsbDraftMode
+                                      ? 'Đẩy M-Invoice'
+                                      : 'Phát hành'}
+                              </button>
+                            )
                           )}
-                          {(inv.external_invoice_id || inv.external_key_api) && (
+                          {(inv.external_invoice_id || inv.external_key_api) &&
+                            !(inv.status === 'Chờ xuất' && isUsbDraftMode && inv.external_invoice_id) && (
                             <button
                               type="button"
                               disabled={busyInvoiceId === inv.id}
@@ -1728,14 +1939,40 @@ export function InvoicesPage({
                     </p>
                     <div className="flex items-center gap-1.5">
                       {inv.status === 'Chờ xuất' && (
-                        <button
-                          type="button"
-                          onClick={() => void handlePublishDraft(inv)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white"
-                        >
-                          <Send className="h-3.5 w-3.5" />
-                          Phát hành
-                        </button>
+                        isUsbDraftMode && inv.external_invoice_id ? (
+                          <>
+                            <a
+                              href={minvoicePortalUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-semibold text-white"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              Ký USB
+                            </a>
+                            <button
+                              type="button"
+                              disabled={busyInvoiceId === inv.id}
+                              onClick={() => void handleSyncMinvoice(inv)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800"
+                            >
+                              <RefreshCw
+                                className={`h-3.5 w-3.5 ${busyInvoiceId === inv.id ? 'animate-spin' : ''}`}
+                              />
+                              Đồng bộ
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyInvoiceId === inv.id}
+                            onClick={() => void handlePublishDraft(inv)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                            {isUsbDraftMode ? 'Đẩy M-Invoice' : 'Phát hành'}
+                          </button>
+                        )
                       )}
                       {inv.status === 'Đã hủy' &&
                         inv.medical_record_id != null &&
@@ -2133,7 +2370,7 @@ export function InvoicesPage({
               onClick={(e) => void handleCreateInvoice(e, true)}
               className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
             >
-              Lưu chờ xuất
+              Lưu
             </button>
             <button
               type="submit"

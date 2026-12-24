@@ -17,10 +17,10 @@ import { useAuth } from '../contexts/AuthContext'
 import { Modal } from '../components/Modal'
 import { DEFAULT_PAGE_SIZE, PaginationBar, usePagination } from '../components/PaginationBar'
 import {
-  CLINIC_ROOMS,
   checkPatientOpenDossier,
   createNewDossierForPatient,
 } from '../components/ClinicWorkbenchModals'
+import { useClinicRooms } from '../lib/clinicRooms'
 import type { OpenDossierInfo } from '../components/ClinicWorkbenchModals'
 import { PATIENT_CATEGORY_LABELS, PatientFormPage } from '../components/PatientFormPage'
 import {
@@ -33,12 +33,13 @@ import {
 import type { MedicalRecord, Patient } from '../types/database'
 
 interface PatientsPageProps {
-  onOpenPatientInClinic?: (patientId: number) => void
+  onOpenPatientInClinic?: (patientId: number, room?: string | null) => void
   onNotify: (message: string, type?: 'success' | 'error') => void
 }
 
 export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPageProps) {
-  const { user, profile, isManager } = useAuth()
+  const { user, profile, clinic, isManager } = useAuth()
+  const { activeRooms } = useClinicRooms(clinic?.id)
   const [patients, setPatients] = useState<Patient[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -52,7 +53,7 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
   const [detailLoading, setDetailLoading] = useState(false)
 
   const [receivePatient, setReceivePatient] = useState<Patient | null>(null)
-  const [receiveRoom, setReceiveRoom] = useState(CLINIC_ROOMS[0])
+  const [receiveRoom, setReceiveRoom] = useState('Phòng khám YHCT 01')
   const [receiveStatus, setReceiveStatus] = useState<'Chờ khám' | 'Đang điều trị'>('Chờ khám')
   const [receiving, setReceiving] = useState(false)
   const [checkingOpenDossier, setCheckingOpenDossier] = useState(false)
@@ -116,7 +117,7 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
 
   const openReceiveModal = (patient: Patient) => {
     setReceivePatient(patient)
-    setReceiveRoom(CLINIC_ROOMS[0])
+    setReceiveRoom(activeRooms[0]?.name || 'Phòng khám YHCT 01')
     setReceiveStatus('Chờ khám')
     setReceiveOpenDossier(null)
     setCheckingOpenDossier(true)
@@ -211,10 +212,13 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
           setViewMode('list')
           setEditing(null)
         }}
-        onSaved={() => {
+        onSaved={(savedPatient, isNew) => {
           setViewMode('list')
           setEditing(null)
           void loadPatients()
+          if (isNew) {
+            openReceiveModal(savedPatient)
+          }
         }}
         onNotify={onNotify}
       />
@@ -622,9 +626,9 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
                   disabled={Boolean(receiveOpenDossier)}
                   className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:text-stone-400"
                 >
-                  {CLINIC_ROOMS.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
+                  {activeRooms.map((r) => (
+                    <option key={r.id} value={r.name}>
+                      {r.name}
                     </option>
                   ))}
                 </select>
@@ -687,8 +691,9 @@ export function PatientsPage({ onOpenPatientInClinic, onNotify }: PatientsPagePr
                   type="button"
                   onClick={() => {
                     const patId = receivePatient.id
+                    const targetRoom = receiveOpenDossier.room
                     setReceivePatient(null)
-                    onOpenPatientInClinic(patId)
+                    onOpenPatientInClinic(patId, targetRoom)
                   }}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-5 py-2 text-xs font-semibold text-white hover:bg-amber-700"
                 >

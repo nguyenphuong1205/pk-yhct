@@ -608,12 +608,190 @@ Deno.serve(async (req: Request) => {
         settings.provider_is_sandbox,
         settings.seller_tax_code,
       );
-      const taxCode =
-        (settings.seller_tax_code ?? "").trim() ||
-        (settings.provider_is_sandbox ? MINVOICE_SANDBOX_TAX_CODE : "");
+      const taxCode = settings.provider_is_sandbox
+        ? MINVOICE_SANDBOX_TAX_CODE
+        : (settings.seller_tax_code ?? "").trim();
       const token = await loginMinvoice(baseUrl, username, password, branchCode);
       return { settings, baseUrl, token, branchCode, taxCode };
     };
+
+    // ---------------------------------------------------------
+    // 2B. BATCH AUTO-SYNC PENDING M-INVOICE INVOICES
+    // ---------------------------------------------------------
+    if (action === "sync_pending_batch") {
+      const { data: rawRows, error: listErr } = await adminClient
+        .from("invoices")
+        .select(
+          "id, invoice_number, invoice_series, status, lookup_code, cqt_code, provider_sync_status, external_invoice_id, external_key_api, external_status_code, external_last_error",
+        )
+        .eq("clinic_id", clinicId)
+        .eq("provider", "minvoice")
+        .not("external_invoice_id", "is", null)
+        .neq("status", "Đã hủy")
+        .order("id", { ascending: false })
+        .limit(40);
+
+      if (listErr) {
+        throw new Error(listErr.message || "Không thể tải danh sách hóa đơn chờ đồng bộ.");
+      }
+
+      const candidates = (rawRows ?? [])
+        .filter((row) => {
+          if (row.status === "Chờ xuất") return true;
+          if (!row.cqt_code) return true;
+          if (row.external_status_code !== null && row.external_status_code !== 4) return true;
+          return false;
+        })
+        .slice(0, 25);
+
+      if (candidates.length === 0) {
+        return jsonResponse({
+          ok: true,
+          checkedCount: 0,
+          updatedCount: 0,
+          newlyIssuedCount: 0,
+          newlyCqtCount: 0,
+          message: "Tất cả hóa đơn M-Invoice đều đã đồng bộ đầy đủ.",
+        });
+      }
+
+      const { baseUrl, token } = await getMinvoiceSession();
+      let checkedCount = 0;
+      let updatedCount = 0;
+      let newlyIssuedCount = 0;
+      let newlyCqtCount = 0;
+
+      const syncOne = async (row: (typeof candidates)[number]) => {
+        try {
+          const query = row.external_invoice_id
+            ? `id=${encodeURIComponent(row.external_invoice_id)}`
+            : `keyApi=${encodeURIComponent(row.external_key_api!)}`;
+          const res = await fetch(
+            `${baseUrl}/api/InvoiceApi78/GetInfoInvoice?${query}`,
+            {
+              method: "GET",
+              headers: { Authorization: `Bear ${token}` },
+            },
+          );
+          const parsed = (await res.json().catch(() => ({}))) as Record<
+            string,
+            unknown
+          >;
+          const code = String(parsed.code ?? "");
+          if (!res.ok || (code && code !== "00") || parsed.ok === false) {
+            return;
+          }
+
+          checkedCount += 1;
+          const invData = extractInvoiceDataFromResponse(parsed) ?? {};
+          const externalId =
+            (typeof invData.hoadon68_id === "string" && invData.hoadon68_id) ||
+            (typeof invData.inv_invoiceAuth_id === "string" &&
+              invData.inv_invoiceAuth_id) ||
+            (typeof invData.id === "string" && invData.id) ||
+            row.external_invoice_id;
+          const officialNo =
+            padInvoiceNumber(invData.shdon ?? invData.inv_invoiceNumber) ??
+            row.invoice_number;
+          const lookupCode =
+            (typeof invData.sobaomat === "string" && invData.sobaomat.trim()) ||
+            row.lookup_code;
+          const cqtCode =
+            (typeof invData.macqt === "string" && invData.macqt.trim()) ||
+            row.cqt_code;
+          const rawTrangThai =
+            typeof invData.trang_thai === "number"
+              ? invData.trang_thai
+              : cqtCode
+                ? 4
+                : row.external_status_code;
+          const trangThaiHd =
+            typeof invData.trang_thai_hd === "number" ? invData.trang_thai_hd : 0;
+          const noteError =
+            typeof invData.note_error === "string" && invData.note_error.trim()
+              ? invData.note_error.trim()
+              : null;
+
+          let nextStatus = row.status;
+          if (trangThaiHd === 1) nextStatus = "Đã hủy";
+          else if (
+            Boolean(cqtCode) ||
+            (typeof rawTrangThai === "number" && rawTrangThai >= 2)
+          ) {
+            nextStatus = "Đã phát hành";
+          }
+
+          const syncStatus = mapMinvoiceSyncStatus(
+            rawTrangThai,
+            trangThaiHd,
+            typeof invData.tthai === "string" ? invData.tthai : null,
+          );
+
+          const hasChanged =
+            nextStatus !== row.status ||
+            officialNo !== row.invoice_number ||
+            lookupCode !== row.lookup_code ||
+            cqtCode !== row.cqt_code ||
+            syncStatus !== row.provider_sync_status ||
+            rawTrangThai !== row.external_status_code ||
+            noteError !== row.external_last_error ||
+            externalId !== row.external_invoice_id;
+
+          if (hasChanged) {
+            const { error: updErr } = await adminClient
+              .from("invoices")
+              .update({
+                invoice_number: officialNo,
+                lookup_code: lookupCode,
+                cqt_code: cqtCode,
+                status: nextStatus,
+                provider_sync_status: syncStatus,
+                external_invoice_id: externalId,
+                external_status_code: rawTrangThai,
+                external_synced_at: new Date().toISOString(),
+                external_last_error: noteError,
+              })
+              .eq("id", row.id)
+              .eq("clinic_id", clinicId);
+
+            if (!updErr) {
+              updatedCount += 1;
+              if (row.status !== "Đã phát hành" && nextStatus === "Đã phát hành") {
+                newlyIssuedCount += 1;
+              }
+              if (!row.cqt_code && Boolean(cqtCode)) {
+                newlyCqtCount += 1;
+              }
+            }
+          }
+        } catch {
+          // Skip individual invoice error so batch continues
+        }
+      };
+
+      // Process in chunks of 5 to avoid overwhelming M-Invoice API
+      for (let i = 0; i < candidates.length; i += 5) {
+        await Promise.all(candidates.slice(i, i + 5).map(syncOne));
+      }
+
+      const msg =
+        newlyIssuedCount > 0
+          ? `Đã đồng bộ ${checkedCount} hóa đơn — ${newlyIssuedCount} hóa đơn đã ký số & phát hành!`
+          : newlyCqtCount > 0
+            ? `Đã đồng bộ ${checkedCount} hóa đơn — cập nhật mã CQT cho ${newlyCqtCount} hóa đơn.`
+            : updatedCount > 0
+              ? `Đã cập nhật trạng thái cho ${updatedCount}/${checkedCount} hóa đơn từ M-Invoice.`
+              : `Đã kiểm tra ${checkedCount} hóa đơn — chưa có thay đổi mới từ M-Invoice.`;
+
+      return jsonResponse({
+        ok: true,
+        checkedCount,
+        updatedCount,
+        newlyIssuedCount,
+        newlyCqtCount,
+        message: msg,
+      });
+    }
 
     const invoiceId = Number(body.invoiceId);
     if (!Number.isFinite(invoiceId) || invoiceId <= 0) {
@@ -662,8 +840,8 @@ Deno.serve(async (req: Request) => {
             : "save_sign";
 
       const series = (
-        invoice.invoice_series ||
         settings.invoice_series ||
+        invoice.invoice_series ||
         "1C26MMQ"
       )
         .trim()
@@ -940,6 +1118,8 @@ Deno.serve(async (req: Request) => {
       const invData = extractInvoiceDataFromResponse(parsed) ?? {};
       const externalId =
         (typeof invData.hoadon68_id === "string" && invData.hoadon68_id) ||
+        (typeof invData.inv_invoiceAuth_id === "string" &&
+          invData.inv_invoiceAuth_id) ||
         (typeof invData.id === "string" && invData.id) ||
         invoice.external_invoice_id;
       const officialNo =

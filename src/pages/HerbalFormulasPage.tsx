@@ -739,7 +739,7 @@ export function HerbalFormulasPage({ onNotify }: HerbalFormulasPageProps) {
               Hủy
             </button>
             <button type="submit" disabled={saving} className="ui-btn-primary">
-              {saving ? 'Đang lưu...' : editing ? 'Lưu thay đổi' : 'Thêm bài thuốc'}
+              {saving ? 'Đang lưu...' : 'Lưu'}
             </button>
           </div>
         </form>

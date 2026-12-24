@@ -1,8 +1,9 @@
-import { Suspense, lazy, useCallback, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import { CheckCircle2, AlertCircle, Clock } from 'lucide-react'
 import { useAuth } from './contexts/AuthContext'
 import { Layout } from './components/Layout'
 import type { NavKey } from './components/Layout'
+import { resolveRoomName, useClinicRooms } from './lib/clinicRooms'
 
 const AuthPage = lazy(() =>
   import('./pages/AuthPage').then((m) => ({ default: m.AuthPage }))
@@ -48,6 +49,15 @@ const SignaturesPage = lazy(() =>
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 )
+const ClinicRoomsPage = lazy(() =>
+  import('./pages/ClinicRoomsPage').then((m) => ({ default: m.ClinicRoomsPage }))
+)
+const ClinicUsersPage = lazy(() =>
+  import('./pages/ClinicUsersPage').then((m) => ({ default: m.ClinicUsersPage }))
+)
+const UserProfilePage = lazy(() =>
+  import('./pages/UserProfilePage').then((m) => ({ default: m.UserProfilePage }))
+)
 const PublicInvoiceLookupPage = lazy(() =>
   import('./pages/PublicInvoiceLookupPage').then((m) => ({ default: m.PublicInvoiceLookupPage }))
 )
@@ -79,8 +89,23 @@ export default function App() {
     const params = new URLSearchParams(window.location.search)
     return params.has('phat-thuoc') ? params.get('phat-thuoc') ?? '' : null
   })
-  const { session, loading, isPasswordRecovery, idleWarningSeconds, resetIdleTimer } = useAuth()
+  const { session, clinic, isManager, loading, isPasswordRecovery, idleWarningSeconds, resetIdleTimer } =
+    useAuth()
+  const { activeRooms } = useClinicRooms(session ? clinic?.id : null)
   const [activeNav, setActiveNav] = useState<NavKey>('dashboard')
+  const [activeClinicRoom, setActiveClinicRoom] = useState<string>('Phòng khám YHCT 01')
+
+  useEffect(() => {
+    if (activeRooms.length > 0 && !activeRooms.some((r) => r.name === activeClinicRoom)) {
+      setActiveClinicRoom(activeRooms[0].name)
+    }
+  }, [activeRooms, activeClinicRoom])
+
+  useEffect(() => {
+    if ((activeNav === 'clinic_rooms' || activeNav === 'clinic_users') && !isManager) {
+      setActiveNav('settings')
+    }
+  }, [activeNav, isManager])
   const [prefillExam, setPrefillExam] = useState<{
     patientId: number
     appointmentId?: number
@@ -112,14 +137,32 @@ export default function App() {
     setPrefillExam(null)
   }, [])
 
+  const handleSelectClinicRoom = useCallback((roomName: string) => {
+    setActiveClinicRoom(roomName)
+    setActiveNav('records')
+  }, [])
+
   const handleOpenPatientInClinic = useCallback(
-    (patientId: number, chartId?: number, recordId?: number) => {
+    (patientId: number, chartId?: number, recordId?: number, room?: string | null) => {
       setOpenClinicPatientId(patientId)
       setOpenClinicChartId(chartId ?? null)
       setOpenClinicRecordId(recordId ?? null)
+      if (room) {
+        setActiveClinicRoom(resolveRoomName(room, activeRooms))
+      }
       setActiveNav('records')
     },
-    []
+    [activeRooms]
+  )
+
+  const handleSyncClinicRoomNav = useCallback(
+    (room?: string | null) => {
+      if (room) {
+        setActiveClinicRoom(resolveRoomName(room, activeRooms))
+      }
+      setActiveNav('records')
+    },
+    [activeRooms]
   )
 
   const clearOpenClinicPatient = useCallback(() => {
@@ -206,7 +249,13 @@ export default function App() {
 
   return (
     <>
-      <Layout activeNav={activeNav} onSelectNav={setActiveNav}>
+      <Layout
+        activeNav={activeNav}
+        activeClinicRoom={activeClinicRoom}
+        onSelectNav={setActiveNav}
+        onSelectClinicRoom={handleSelectClinicRoom}
+        onNotify={notify}
+      >
         <Suspense fallback={<PageFallback />}>
           {activeNav === 'dashboard' && (
             <DashboardPage
@@ -218,12 +267,16 @@ export default function App() {
           )}
           {activeNav === 'patients' && (
             <PatientsPage
-              onOpenPatientInClinic={handleOpenPatientInClinic}
+              onOpenPatientInClinic={(patientId, room) =>
+                handleOpenPatientInClinic(patientId, undefined, undefined, room)
+              }
               onNotify={notify}
             />
           )}
           {activeNav === 'records' && (
             <MedicalRecordsPage
+              roomName={activeClinicRoom}
+              onSyncRoomNav={handleSyncClinicRoomNav}
               prefillExam={prefillExam}
               onClearPrefill={clearPrefill}
               initialPatientId={openClinicPatientId}
@@ -283,6 +336,9 @@ export default function App() {
           {activeNav === 'formulas' && <HerbalFormulasPage onNotify={notify} />}
           {activeNav === 'signatures' && <SignaturesPage onNotify={notify} />}
           {activeNav === 'settings' && <SettingsPage onNotify={notify} />}
+          {activeNav === 'clinic_rooms' && <ClinicRoomsPage onNotify={notify} />}
+          {activeNav === 'clinic_users' && <ClinicUsersPage onNotify={notify} />}
+          {activeNav === 'user_profile' && <UserProfilePage onNotify={notify} />}
         </Suspense>
       </Layout>
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  Ban,
   BriefcaseMedical,
   Camera,
   Check,
@@ -50,7 +51,7 @@ interface PharmacyPageProps {
   onNotify: (message: string, type?: 'success' | 'error') => void
 }
 
-type DispenseStatus = 'Chờ soạn' | 'Đang soạn' | 'Đã phát'
+type DispenseStatus = 'Chờ soạn' | 'Đang soạn' | 'Đã phát' | 'Đã hủy'
 type StatusFilter =
   | 'Chờ soạn & Đang soạn'
   | 'Hàng đợi hôm nay'
@@ -62,6 +63,7 @@ const DISPENSE_BADGE: Record<string, string> = {
   'Chờ soạn': 'bg-amber-50 text-amber-800 ring-amber-200',
   'Đang soạn': 'bg-sky-50 text-sky-800 ring-sky-200',
   'Đã phát': 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+  'Đã hủy': 'bg-rose-50 text-rose-700 ring-rose-200',
 }
 
 function getTodayVietnamDate(): string {
@@ -288,6 +290,15 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
   }, [cameraOpen, submitQrCheckin])
 
   const updateDispenseStatus = async (rec: PharmacyRecord, nextStatus: DispenseStatus) => {
+    const patName = rec.patients?.full_name || 'bệnh nhân'
+    const wasDispensed = rec.dispense_status === 'Đã phát'
+    if (nextStatus === 'Đã hủy') {
+      const confirmMsg = wasDispensed
+        ? `Xác nhận hủy đơn thuốc của ${patName}? Số lượng thuốc đã phát sẽ được tự động hoàn lại vào kho.`
+        : `Xác nhận hủy đơn thuốc của ${patName} trong Nhà thuốc?`
+      if (!window.confirm(confirmMsg)) return
+    }
+
     setUpdatingId(rec.id)
     try {
       const payload =
@@ -309,14 +320,35 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
         .eq('id', rec.id)
       if (error) throw error
 
-      const patName = rec.patients?.full_name || 'bệnh nhân'
-      onNotify(
-        nextStatus === 'Đã phát'
-          ? `Đã xác nhận phát thuốc cho ${patName}.`
-          : nextStatus === 'Đang soạn'
-            ? `Đã chuyển đơn của ${patName} sang Đang soạn.`
-            : `Đã chuyển đơn của ${patName} về Chờ soạn.`
-      )
+      const { error: stockErr } = await supabase.rpc('sync_prescription_stock', {
+        p_medical_record_id: rec.id,
+      })
+
+      if (stockErr) {
+        onNotify(
+          `Đã cập nhật trạng thái phát thuốc nhưng chưa cập nhật tồn kho: ${stockErr.message}`,
+          'error'
+        )
+      } else {
+        onNotify(
+          nextStatus === 'Đã phát'
+            ? `Đã xác nhận phát thuốc cho ${patName} và tự động trừ tồn kho.`
+            : nextStatus === 'Đã hủy'
+              ? wasDispensed
+                ? `Đã hủy đơn thuốc của ${patName} và tự động hoàn lại tồn kho.`
+                : `Đã hủy đơn thuốc của ${patName}.`
+              : nextStatus === 'Đang soạn'
+                ? wasDispensed
+                  ? `Đã chuyển đơn của ${patName} sang Đang soạn và hoàn lại tồn kho.`
+                  : `Đã chuyển đơn của ${patName} sang Đang soạn.`
+                : wasDispensed
+                  ? `Đã chuyển đơn của ${patName} về Chờ soạn và hoàn lại tồn kho.`
+                  : `Đã chuyển đơn của ${patName} về Chờ soạn.`
+        )
+      }
+      if (nextStatus === 'Đã hủy' && activeOrder?.id === rec.id) {
+        setActiveOrder(null)
+      }
       await loadQueue(true)
     } catch (err) {
       onNotify(
@@ -339,7 +371,9 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
 
   const isQueuedToday = useCallback(
     (rec: PharmacyRecord) =>
-      rec.pharmacy_queue_number != null && rec.pharmacy_queue_date === todayVn,
+      rec.dispense_status !== 'Đã hủy' &&
+      rec.pharmacy_queue_number != null &&
+      rec.pharmacy_queue_date === todayVn,
     [todayVn]
   )
 
@@ -599,6 +633,7 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
               'Chờ soạn',
               'Đang soạn',
               'Đã phát',
+              'Đã hủy',
               'Tất cả',
             ] as const
           ).map((st) => {
@@ -626,6 +661,7 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
                 {st === 'Chờ soạn' && <span className="h-2 w-2 rounded-full bg-amber-400" />}
                 {st === 'Đang soạn' && <span className="h-2 w-2 rounded-full bg-sky-400" />}
                 {st === 'Đã phát' && <span className="h-2 w-2 rounded-full bg-emerald-400" />}
+                {st === 'Đã hủy' && <span className="h-2 w-2 rounded-full bg-rose-400" />}
                 {label}
               </button>
             )
@@ -685,7 +721,11 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
                       <tr
                         key={rec.id}
                         className={`transition hover:bg-emerald-50/25 ${
-                          queuedNow && st !== 'Đã phát' ? 'bg-emerald-50/20' : ''
+                          st === 'Đã hủy'
+                            ? 'opacity-65'
+                            : queuedNow && st !== 'Đã phát'
+                              ? 'bg-emerald-50/20'
+                              : ''
                         }`}
                       >
                         <td className="px-4 py-3.5 text-center align-top">
@@ -711,7 +751,7 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
                                 </span>
                               )}
                             </div>
-                          ) : st !== 'Đã phát' ? (
+                          ) : st !== 'Đã phát' && st !== 'Đã hủy' ? (
                             <button
                               type="button"
                               disabled={scanningQr}
@@ -833,7 +873,7 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
                               </button>
                             )}
 
-                            {st !== 'Đã phát' ? (
+                            {st !== 'Đã phát' && st !== 'Đã hủy' ? (
                               <button
                                 type="button"
                                 disabled={busy}
@@ -852,6 +892,19 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
                                 className="rounded-lg p-1.5 text-stone-500 hover:bg-amber-50 hover:text-amber-700 disabled:opacity-50"
                               >
                                 <RotateCcw className="h-4 w-4" />
+                              </button>
+                            )}
+
+                            {st !== 'Đã hủy' && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void updateDispenseStatus(rec, 'Đã hủy')}
+                                title="Hủy đơn phát thuốc"
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                              >
+                                <Ban className="h-3.5 w-3.5" />
+                                Hủy
                               </button>
                             )}
                           </div>
@@ -940,8 +993,8 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
                       >
                         {rec.payment_status}
                       </span>
-                      <div className="flex items-center gap-1.5">
-                        {!queuedNow && st !== 'Đã phát' && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {!queuedNow && st !== 'Đã phát' && st !== 'Đã hủy' && (
                           <button
                             type="button"
                             disabled={scanningQr}
@@ -962,7 +1015,7 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
                           <ClipboardCheck className="h-3.5 w-3.5 text-emerald-700" />
                           Xem / Soạn
                         </button>
-                        {st !== 'Đã phát' ? (
+                        {st !== 'Đã phát' && st !== 'Đã hủy' ? (
                           <button
                             type="button"
                             disabled={busy}
@@ -981,6 +1034,17 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
                             Chờ soạn
+                          </button>
+                        )}
+                        {st !== 'Đã hủy' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void updateDispenseStatus(rec, 'Đã hủy')}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700"
+                          >
+                            <Ban className="h-3.5 w-3.5" />
+                            Hủy
                           </button>
                         )}
                       </div>
@@ -1345,7 +1409,7 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
                   >
                     Đóng
                   </button>
-                  {!queuedNow && st !== 'Đã phát' && (
+                  {!queuedNow && st !== 'Đã phát' && st !== 'Đã hủy' && (
                     <button
                       type="button"
                       disabled={scanningQr}
@@ -1370,7 +1434,18 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
                       Bắt đầu soạn
                     </button>
                   )}
-                  {st !== 'Đã phát' ? (
+                  {st !== 'Đã hủy' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void updateDispenseStatus(activeOrder, 'Đã hủy')}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      <Ban className="h-3.5 w-3.5" />
+                      Hủy
+                    </button>
+                  )}
+                  {st !== 'Đã phát' && st !== 'Đã hủy' ? (
                     <button
                       type="button"
                       disabled={busy}

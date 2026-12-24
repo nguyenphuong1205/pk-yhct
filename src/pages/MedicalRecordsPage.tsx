@@ -1,8 +1,7 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowLeft,
-  Building2,
   Calendar,
   CheckCircle2,
   ChevronRight,
@@ -23,6 +22,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
+import { resolveRoomName, useClinicRooms } from '../lib/clinicRooms'
 import { Modal } from '../components/Modal'
 import { DEFAULT_PAGE_SIZE, PaginationBar, usePagination } from '../components/PaginationBar'
 import {
@@ -47,7 +47,6 @@ const CostStatementTab = lazy(() =>
 import { createDefaultChartFormData } from '../types/medicalChart'
 import type { TreatmentSheetEntry } from '../types/medicalChart'
 import {
-  CLINIC_ROOMS,
   IcdDiagnosisPickerModal,
   PrescriptionOrderModal,
   ProcedureOrderModal,
@@ -99,6 +98,8 @@ function getDossierKey(
 }
 
 interface MedicalRecordsPageProps {
+  roomName?: string
+  onSyncRoomNav?: (room?: string | null) => void
   prefillExam: { patientId: number; appointmentId?: number } | null
   onClearPrefill: () => void
   initialPatientId?: number | null
@@ -147,16 +148,18 @@ function formatErrorMessage(err: unknown, fallback: string): string {
 }
 
 export function MedicalRecordsPage({
+  roomName = 'Phòng khám YHCT 01',
+  onSyncRoomNav,
   prefillExam,
   onClearPrefill,
   initialPatientId,
   initialChartId,
   initialRecordId,
   onClearInitialPatient,
-  onIssueInvoice,
   onNotify,
 }: MedicalRecordsPageProps) {
   const { user, profile, clinic, isManager } = useAuth()
+  const { rooms: clinicRooms } = useClinicRooms(clinic?.id)
 
   // Core loaded datasets
   const [records, setRecords] = useState<RecordWithRelations[]>([])
@@ -176,7 +179,7 @@ export function MedicalRecordsPage({
 
   // Left queue filters
   const [queueSearch, setQueueSearch] = useState('')
-  const [selectedRoom, setSelectedRoom] = useState('Phòng khám YHCT 01')
+  const selectedRoom = roomName
   const [filterFromDate, setFilterFromDate] = useState(() => toLocalDateInput(new Date()))
   const [filterToDate, setFilterToDate] = useState(() => toLocalDateInput(new Date()))
   const [statusFilter, setStatusFilter] = useState<
@@ -254,9 +257,17 @@ export function MedicalRecordsPage({
     })
   }, [])
 
+  const refreshHerbsStock = useCallback(async () => {
+    const { data } = await supabase.from('herbs').select('*').order('name', { ascending: true })
+    if (!data) return
+    const allInv = [...data].sort((a, b) => compareVi(a.name, b.name))
+    setHerbs(allInv.filter((h) => h.inventory_type === 'thuoc_thang'))
+    setFinishedMedicines(allInv.filter((h) => h.inventory_type === 'thanh_pham'))
+  }, [])
+
   // Reload only transactional clinic records + active invoices (2 queries instead of 6)
   const loadRecords = useCallback(
-    async (silent = false) => {
+    async (silent = false): Promise<RecordWithRelations[]> => {
       if (!silent) setLoading(true)
       const [recRes, invRes] = await Promise.all([
         supabase
@@ -272,11 +283,12 @@ export function MedicalRecordsPage({
           .neq('status', 'Đã hủy'),
       ])
 
+      let fetchedList: RecordWithRelations[] = []
       if (recRes.error) {
         onNotify('Không thể tải danh sách khám bệnh.', 'error')
       } else {
-        const list = (recRes.data as unknown as RecordWithRelations[]) ?? []
-        setRecords(list)
+        fetchedList = (recRes.data as unknown as RecordWithRelations[]) ?? []
+        setRecords(fetchedList)
       }
 
       const nextInvMap: Record<number, string> = {}
@@ -292,12 +304,13 @@ export function MedicalRecordsPage({
       setInvoicedRecordMap(nextInvMap)
       setInvoicedLookupMap(nextLookupMap)
       if (!silent) setLoading(false)
+      return fetchedList
     },
     [onNotify]
   )
 
   const loadData = useCallback(async () => {
-    await loadRecords(true)
+    return loadRecords(true)
   }, [loadRecords])
 
   useEffect(() => {
@@ -418,14 +431,14 @@ export function MedicalRecordsPage({
     [user, profile, patients, loadData, onNotify]
   )
 
-  // Add another Ngày điều trị inside the CURRENTLY OPEN dossier (copies diagnoses, progression & orders from previous day of SAME dossier only)
+  // Add another Ngày điều trị inside the CURRENTLY OPEN dossier (copies diagnoses, progression & other orders from previous day; does NOT copy Chỉ định)
   const createNextEpisodeInDossier = useCallback(
     async (
       patientId: number,
       roomName = 'Phòng khám YHCT 01',
       treatmentSheetId: number | null = null,
       currentDossierEpisodes: RecordWithRelations[] = [],
-      activeDraft?: { recordId: number; progression: string }
+      activeDraft?: { recordId: number; progression: string; otherOrders: string }
     ) => {
       if (!user) return
       setCreatingVisit(true)
@@ -449,36 +462,10 @@ export function MedicalRecordsPage({
           prevRec && activeDraft && activeDraft.recordId === prevRec.id
             ? activeDraft.progression.trim() || prevRec.symptoms || null
             : prevRec?.symptoms ?? null
-        const examTreatmentIds = new Set(
-          treatments
-            .filter((t) => (t.service_type || '').toUpperCase().includes('KHÁM'))
-            .map((t) => t.id)
-        )
-        // Phí khám chỉ tính 1 lần vào ngày nhận bệnh — không copy dịch vụ Khám bệnh sang các ngày sau
-        const prevTreatments = (prevRec?.record_treatments ?? []).filter((rt) => {
-          if (rt.treatment_id && examTreatmentIds.has(rt.treatment_id)) return false
-          return !(rt.treatment_name || '').trim().toLowerCase().startsWith('khám ')
-        })
-        const prevHerbs = prevRec?.prescription_items ?? []
-        const prevPills = prevRec?.pill_prescription_items ?? []
-        const prevSupplies = prevRec?.record_medical_supplies ?? []
-        const hasCopiedOrders =
-          prevTreatments.length > 0 ||
-          prevHerbs.length > 0 ||
-          prevPills.length > 0 ||
-          prevSupplies.length > 0
-
-        const copiedDosageDays =
-          prevHerbs.length > 0 ? Math.max(1, Number(prevRec?.dosage_days) || 1) : 0
-        const copiedTotal = hasCopiedOrders
-          ? computeRecordTotal({
-            consultation_fee: 0,
-            dosage_days: copiedDosageDays,
-            prescription_items: prevHerbs,
-            pill_prescription_items: prevPills,
-            record_treatments: prevTreatments,
-          })
-          : 0
+        const copiedOtherOrders =
+          prevRec && activeDraft && activeDraft.recordId === prevRec.id
+            ? activeDraft.otherOrders.trim() || prevRec.notes || null
+            : prevRec?.notes ?? null
 
         const { data, error } = await supabase
           .from('medical_records')
@@ -494,92 +481,18 @@ export function MedicalRecordsPage({
             tcm_diagnosis: inheritedDiagText,
             icd_diagnoses: inheritedDiagnoses as unknown as Json,
             symptoms: copiedProgression,
-            formula_name: prevHerbs.length > 0 ? prevRec?.formula_name ?? null : null,
-            dosage_days: copiedDosageDays,
-            usage_instructions: prevHerbs.length > 0 ? prevRec?.usage_instructions ?? null : null,
+            notes: copiedOtherOrders,
+            formula_name: null,
+            dosage_days: 0,
+            usage_instructions: null,
             consultation_fee: 0,
-            total_amount: copiedTotal,
+            total_amount: 0,
             payment_method: 'Tiền mặt',
             payment_status: 'Chưa thanh toán',
           })
           .select('id')
           .single()
         if (error) throw error
-
-        if (data?.id && hasCopiedOrders) {
-          const copyPromises: PromiseLike<{ error: unknown }>[] = []
-
-          if (prevTreatments.length > 0) {
-            copyPromises.push(
-              supabase.from('record_treatments').insert(
-                prevTreatments.map((t) => ({
-                  user_id: user.id,
-                  medical_record_id: data.id,
-                  treatment_id: t.treatment_id,
-                  treatment_name: t.treatment_name,
-                  sessions: t.sessions,
-                  unit_price: t.unit_price,
-                  notes: t.notes,
-                }))
-              )
-            )
-          }
-
-          if (prevHerbs.length > 0) {
-            copyPromises.push(
-              supabase.from('prescription_items').insert(
-                prevHerbs.map((h) => ({
-                  user_id: user.id,
-                  medical_record_id: data.id,
-                  herb_id: h.herb_id,
-                  formula_item_id: h.formula_item_id ?? null,
-                  herb_name: h.herb_name,
-                  dosage_grams: h.dosage_grams,
-                  unit_price: h.unit_price,
-                  notes: h.notes,
-                }))
-              )
-            )
-          }
-
-          if (prevPills.length > 0) {
-            copyPromises.push(
-              supabase.from('pill_prescription_items').insert(
-                prevPills.map((p) => ({
-                  user_id: user.id,
-                  medical_record_id: data.id,
-                  herb_id: p.herb_id,
-                  item_type: p.item_type || 'thanh_pham',
-                  medicine_name: p.medicine_name,
-                  quantity: p.quantity,
-                  unit_price: p.unit_price,
-                  usage_instructions: p.usage_instructions,
-                }))
-              )
-            )
-          }
-
-          if (prevSupplies.length > 0) {
-            copyPromises.push(
-              supabase.from('record_medical_supplies').insert(
-                prevSupplies.map((s) => ({
-                  user_id: user.id,
-                  medical_record_id: data.id,
-                  herb_id: s.herb_id,
-                  supply_name: s.supply_name,
-                  quantity: s.quantity,
-                  unit: s.unit,
-                  unit_price: s.unit_price,
-                  notes: s.notes,
-                }))
-              )
-            )
-          }
-
-          const results = await Promise.all(copyPromises)
-          const firstErr = results.find((res) => res.error)?.error
-          if (firstErr) throw firstErr
-        }
 
         await loadData()
         const todayStr = toLocalDateInput(new Date())
@@ -588,9 +501,13 @@ export function MedicalRecordsPage({
         if (data?.id) setActiveRecordId(data.id)
         setWorkbenchTab('treatment_sheet')
         onNotify(
-          hasCopiedOrders
-            ? 'Đã thêm ngày điều trị mới và tự động sao chép Chỉ định từ ngày trước.'
-            : 'Đã thêm ngày điều trị mới thành công.'
+          copiedProgression && copiedOtherOrders
+            ? 'Đã thêm ngày điều trị mới và sao chép Diễn tiến bệnh, Y lệnh khác từ ngày trước.'
+            : copiedProgression
+              ? 'Đã thêm ngày điều trị mới và sao chép Diễn tiến bệnh từ ngày trước.'
+              : copiedOtherOrders
+                ? 'Đã thêm ngày điều trị mới và sao chép Y lệnh khác từ ngày trước.'
+                : 'Đã thêm ngày điều trị mới thành công.'
         )
       } catch (err) {
         onNotify(formatErrorMessage(err, 'Không thể tạo ngày điều trị mới.'), 'error')
@@ -598,7 +515,7 @@ export function MedicalRecordsPage({
         setCreatingVisit(false)
       }
     },
-    [user, profile, treatments, loadData, onNotify]
+    [user, profile, loadData, onNotify]
   )
 
   useEffect(() => {
@@ -613,6 +530,17 @@ export function MedicalRecordsPage({
       )
     }
   }, [prefillExam, user, onClearPrefill, handleReceiveNewDossier, selectedRoom])
+
+  const skipNextRoomResetRef = useRef(false)
+
+  useEffect(() => {
+    if (skipNextRoomResetRef.current) {
+      skipNextRoomResetRef.current = false
+      return
+    }
+    setSelectedDossierKey(null)
+    setActiveRecordId(null)
+  }, [roomName])
 
   useEffect(() => {
     if (initialPatientId != null) {
@@ -643,12 +571,17 @@ export function MedicalRecordsPage({
       openMatch ??
       records.find((r) => r.patient_id === patientId)
     if (fallbackMatch) {
+      const targetRoom = resolveRoomName(fallbackMatch.room, clinicRooms)
+      if (targetRoom !== selectedRoom && onSyncRoomNav) {
+        skipNextRoomResetRef.current = true
+        onSyncRoomNav(targetRoom)
+      }
       setSelectedDossierKey(getDossierKey(fallbackMatch))
       setActiveRecordId(fallbackMatch.id)
       setWorkbenchTab('treatment_sheet')
     }
     setPendingOpenTarget(null)
-  }, [pendingOpenTarget, loading, records])
+  }, [pendingOpenTarget, loading, records, selectedRoom, clinicRooms, onSyncRoomNav])
 
   // Print portal effect (A5 Phiếu chỉ định / Phiếu thanh toán, A4 Phiếu điều trị)
   const handlePrintDone = useCallback(() => setPrintJob(null), [])
@@ -679,7 +612,7 @@ export function MedicalRecordsPage({
       const recDateStr = toLocalDateInput(new Date(rec.visit_date))
       if (filterFromDate && recDateStr < filterFromDate) continue
       if (filterToDate && recDateStr > filterToDate) continue
-      if (selectedRoom !== 'Tất cả phòng' && (rec.room || 'Phòng khám YHCT 01') !== selectedRoom) {
+      if (resolveRoomName(rec.room, clinicRooms) !== selectedRoom) {
         continue
       }
 
@@ -724,7 +657,7 @@ export function MedicalRecordsPage({
       return list.filter((x) => x.effectiveStatus === statusFilter)
     }
     return list
-  }, [records, queueSearch, filterFromDate, filterToDate, selectedRoom, statusFilter])
+  }, [records, queueSearch, filterFromDate, filterToDate, selectedRoom, clinicRooms, statusFilter])
 
   const {
     page: queuePage,
@@ -960,7 +893,10 @@ export function MedicalRecordsPage({
   }
 
   // Save Procedures (Chỉ định F6)
-  const handleSaveProcedures = async (rows: TreatmentOrderRow[]) => {
+  const handleSaveProcedures = async (
+    rows: TreatmentOrderRow[],
+    options?: { printAfterSave?: boolean }
+  ) => {
     if (!activeRecord || !user || isLocked) return
     setSavingDraft(true)
     try {
@@ -1018,12 +954,16 @@ export function MedicalRecordsPage({
       }
 
       setProcedureModalOpen(false)
-      await loadData()
+      const refreshed = await loadData()
       onNotify(
         shouldPromoteToTreating
           ? 'Đã lưu chỉ định thủ thuật YHCT và chuyển sang Đang điều trị.'
           : 'Đã lưu chỉ định thủ thuật YHCT.'
       )
+      if (options?.printAfterSave) {
+        const updatedRecord = refreshed.find((r) => r.id === activeRecord.id) ?? activeRecord
+        setPrintJob({ record: updatedRecord, type: 'indication' })
+      }
     } catch (err) {
       onNotify(formatErrorMessage(err, 'Không thể lưu chỉ định thủ thuật.'), 'error')
     } finally {
@@ -1039,6 +979,7 @@ export function MedicalRecordsPage({
     herbRows: HerbOrderRow[]
     singleHerbRows: PillOrderRow[]
     pillRows: PillOrderRow[]
+    printCategory?: PrescriptionPrintCategory
   }) => {
     if (!activeRecord || !user || isLocked) return
     setSavingDraft(true)
@@ -1142,13 +1083,27 @@ export function MedicalRecordsPage({
           .eq('id', activeRecord.appointment_id)
       }
 
+      // If this prescription had previously been dispensed, editing resets dispense_status
+      // to 'Chờ soạn', so sync_prescription_stock restores any previously deducted stock cleanly.
+      await supabase.rpc('sync_prescription_stock', {
+        p_medical_record_id: activeRecord.id,
+      })
+
       setPrescriptionModalOpen(false)
-      await loadData()
+      const [refreshed] = await Promise.all([loadData(), refreshHerbsStock()])
       onNotify(
         shouldPromoteToTreating
           ? 'Đã lưu đơn thuốc và chuyển sang Đang điều trị.'
           : 'Đã lưu đơn thuốc.'
       )
+      if (payload.printCategory) {
+        const updatedRecord = refreshed.find((r) => r.id === activeRecord.id) ?? activeRecord
+        setPrintJob({
+          record: updatedRecord,
+          type: 'prescription',
+          prescriptionCategory: payload.printCategory,
+        })
+      }
     } catch (err) {
       onNotify(formatErrorMessage(err, 'Không thể lưu đơn thuốc.'), 'error')
     } finally {
@@ -1661,12 +1616,12 @@ export function MedicalRecordsPage({
     const rxHerbTotal =
       rxHerbItems.length > 0 && rxDosageDays > 0
         ? rxDosageDays *
-          Math.round(
-            rxHerbItems.reduce(
-              (sum, h) => sum + Number(h.dosage_grams || 0) * Number(h.unit_price || 0),
-              0
-            )
+        Math.round(
+          rxHerbItems.reduce(
+            (sum, h) => sum + Number(h.dosage_grams || 0) * Number(h.unit_price || 0),
+            0
           )
+        )
         : 0
     const rxPillTotal = rxPillItems.reduce((sum, p) => {
       const parsedQty = parseFloat(p.quantity)
@@ -1752,8 +1707,8 @@ export function MedicalRecordsPage({
     if (error) {
       onNotify(formatErrorMessage(error, 'Không thể xóa đợt điều trị.'), 'error')
     } else {
-      onNotify('Đã xóa đợt điều trị.')
-      await loadData()
+      onNotify('Đã xóa đợt điều trị và hoàn lại tồn kho (nếu có).')
+      await Promise.all([loadData(), refreshHerbsStock()])
     }
   }
 
@@ -1791,23 +1746,6 @@ export function MedicalRecordsPage({
                     <X className="h-3.5 w-3.5" />
                   </button>
                 )}
-              </div>
-
-              {/* Room selector */}
-              <div className="relative flex items-center">
-                <Building2 className="pointer-events-none absolute left-3 h-4 w-4 text-teal-600" />
-                <select
-                  value={selectedRoom}
-                  onChange={(e) => setSelectedRoom(e.target.value)}
-                  className="rounded-xl border border-stone-200 bg-white py-2 pr-8 pl-9 text-sm font-semibold text-stone-800 outline-none transition focus:border-teal-600"
-                >
-                  {CLINIC_ROOMS.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                  <option value="Tất cả phòng">Tất cả phòng khám</option>
-                </select>
               </div>
 
               {/* Date Range Picker (Từ ngày — Đến ngày) */}
@@ -1925,6 +1863,9 @@ export function MedicalRecordsPage({
               <span className="text-xs font-bold uppercase tracking-wider text-teal-900">
                 DS KHÁM
               </span>
+              <span className="rounded-md bg-stone-100 px-2 py-0.5 text-xs font-semibold text-stone-700 ring-1 ring-stone-200/80">
+                {selectedRoom}
+              </span>
               <span className="rounded-md bg-teal-50 px-2 py-0.5 text-xs font-bold text-teal-700 ring-1 ring-teal-200/70">
                 {queuePatients.length} BN
               </span>
@@ -1980,10 +1921,11 @@ export function MedicalRecordsPage({
               <div className="flex flex-col items-center justify-center px-6 py-20 text-center">
                 <Stethoscope className="mb-3 h-11 w-11 text-stone-300" />
                 <p className="text-sm font-bold text-stone-800">
-                  Chưa có bệnh nhân nào trong khoảng thời gian này
+                  Chưa có bệnh nhân nào đăng ký tại {selectedRoom}
                 </p>
                 <p className="mt-1 text-xs text-stone-500">
-                  Chọn khoảng thời gian hoặc bộ lọc khác để xem danh sách bệnh nhân.
+                  Chỉ hiển thị bệnh nhân đăng ký khám ở {selectedRoom}. Chọn khoảng thời gian hoặc
+                  trạng thái khác để xem thêm.
                 </p>
               </div>
             ) : (
@@ -2286,61 +2228,51 @@ export function MedicalRecordsPage({
                           <Printer className="h-3.5 w-3.5" />
                           In Phiếu chỉ định (A5)
                         </button>
-                        {activeRecord.prescription_items.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPrintMenuOpen(false)
-                              setPrintJob({
-                                record: activeRecord,
-                                type: 'prescription',
-                                prescriptionCategory: 'decoction',
-                              })
-                            }}
-                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-stone-700 hover:bg-blue-50 hover:text-blue-800"
-                          >
-                            <Pill className="h-3.5 w-3.5" />
-                            In Đơn bài thuốc thang (A5)
-                          </button>
-                        )}
-                        {activeRecord.pill_prescription_items.some(
-                          (p) => p.item_type === 'vi_thuoc'
-                        ) && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPrintMenuOpen(false)
-                              setPrintJob({
-                                record: activeRecord,
-                                type: 'prescription',
-                                prescriptionCategory: 'single_herbs',
-                              })
-                            }}
-                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-stone-700 hover:bg-emerald-50 hover:text-emerald-800"
-                          >
-                            <Pill className="h-3.5 w-3.5" />
-                            In Đơn vị thuốc (A5)
-                          </button>
-                        )}
-                        {activeRecord.pill_prescription_items.some(
-                          (p) => p.item_type !== 'vi_thuoc'
-                        ) && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPrintMenuOpen(false)
-                              setPrintJob({
-                                record: activeRecord,
-                                type: 'prescription',
-                                prescriptionCategory: 'pills',
-                              })
-                            }}
-                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-stone-700 hover:bg-indigo-50 hover:text-indigo-800"
-                          >
-                            <Pill className="h-3.5 w-3.5" />
-                            In Đơn thuốc thành phẩm (A5)
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPrintMenuOpen(false)
+                            setPrintJob({
+                              record: activeRecord,
+                              type: 'prescription',
+                              prescriptionCategory: 'decoction',
+                            })
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-stone-700 hover:bg-blue-50 hover:text-blue-800"
+                        >
+                          <Pill className="h-3.5 w-3.5" />
+                          In Đơn bài thuốc thang (A5)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPrintMenuOpen(false)
+                            setPrintJob({
+                              record: activeRecord,
+                              type: 'prescription',
+                              prescriptionCategory: 'single_herbs',
+                            })
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-stone-700 hover:bg-emerald-50 hover:text-emerald-800"
+                        >
+                          <Pill className="h-3.5 w-3.5" />
+                          In Đơn vị thuốc (A5)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPrintMenuOpen(false)
+                            setPrintJob({
+                              record: activeRecord,
+                              type: 'prescription',
+                              prescriptionCategory: 'pills',
+                            })
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-stone-700 hover:bg-indigo-50 hover:text-indigo-800"
+                        >
+                          <Pill className="h-3.5 w-3.5" />
+                          In Đơn thuốc thành phẩm (A5)
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -2351,6 +2283,17 @@ export function MedicalRecordsPage({
                         >
                           <Receipt className="h-3.5 w-3.5" />
                           In Phiếu thanh toán (A5)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPrintMenuOpen(false)
+                            setPrintJob({ record: activeRecord, type: 'treatment_sheet' })
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-stone-700 hover:bg-sky-50 hover:text-sky-800"
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          In Phiếu điều trị (A4)
                         </button>
                         <button
                           type="button"
@@ -2546,13 +2489,17 @@ export function MedicalRecordsPage({
                           onClick={() =>
                             void createNextEpisodeInDossier(
                               selectedPatient.id,
-                              selectedRoom === 'Tất cả phòng' ? 'Phòng khám YHCT 01' : selectedRoom,
+                              resolveRoomName(activeRecord.room || selectedRoom, clinicRooms),
                               activeRecord.treatment_sheet_id ?? null,
                               patientEpisodes,
-                              { recordId: activeRecord.id, progression: draftProgression }
+                              {
+                                recordId: activeRecord.id,
+                                progression: draftProgression,
+                                otherOrders: draftOtherOrders,
+                              }
                             )
                           }
-                          title="Thêm ngày điều trị mới (tự động sao chép Diễn tiến bệnh & Chỉ định từ ngày trước)"
+                          title="Thêm ngày điều trị mới (tự động sao chép Diễn tiến bệnh & Y lệnh khác từ ngày trước)"
                           className="rounded-md p-1 text-teal-700 transition hover:bg-teal-100 disabled:opacity-50"
                         >
                           <Plus className="h-3.5 w-3.5" />
@@ -2793,12 +2740,16 @@ export function MedicalRecordsPage({
                                     Chưa có chỉ định thủ thuật — bấm nút Chỉ định (F6) để thêm.
                                   </p>
                                 ) : (
-                                  <ul className="mt-1.5 space-y-1 pl-3.5">
+                                  <ul className="mt-1.5 space-y-1.5 pl-3.5">
                                     {activeRecord.record_treatments.map((rt) => (
                                       <li key={rt.id} className="text-stone-800">
-                                        • <strong>{rt.treatment_name}</strong> ({rt.sessions} lần)
-                                        {rt.notes ? (
-                                          <span className="italic text-stone-500"> — {rt.notes}</span>
+                                        <div>
+                                          • <strong>{rt.treatment_name}</strong> ({rt.sessions} lần)
+                                        </div>
+                                        {rt.notes?.trim() ? (
+                                          <p className="mt-0.5 whitespace-pre-line pl-3 text-[11.5px] italic text-stone-500">
+                                            {rt.notes.trim()}
+                                          </p>
                                         ) : null}
                                       </li>
                                     ))}
@@ -2852,81 +2803,81 @@ export function MedicalRecordsPage({
                               {activeRecord.pill_prescription_items.some(
                                 (p) => p.item_type === 'vi_thuoc'
                               ) && (
-                                <div>
-                                  <div className="flex items-center justify-between gap-2">
-                                    <p className="flex items-center gap-1.5 font-bold text-emerald-800">
-                                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
-                                      Vị thuốc
-                                    </p>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setPrintJob({
-                                          record: activeRecord,
-                                          type: 'prescription',
-                                          prescriptionCategory: 'single_herbs',
-                                        })
-                                      }
-                                      title="In Đơn vị thuốc (A5)"
-                                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50/70 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-800 hover:bg-emerald-100"
-                                    >
-                                      <Printer className="h-3 w-3" />
-                                      In đơn
-                                    </button>
+                                  <div>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <p className="flex items-center gap-1.5 font-bold text-emerald-800">
+                                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                                        Vị thuốc
+                                      </p>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPrintJob({
+                                            record: activeRecord,
+                                            type: 'prescription',
+                                            prescriptionCategory: 'single_herbs',
+                                          })
+                                        }
+                                        title="In Đơn vị thuốc (A5)"
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50/70 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                                      >
+                                        <Printer className="h-3 w-3" />
+                                        In đơn
+                                      </button>
+                                    </div>
+                                    <ul className="mt-1 space-y-1 pl-3.5">
+                                      {activeRecord.pill_prescription_items
+                                        .filter((p) => p.item_type === 'vi_thuoc')
+                                        .map((p) => (
+                                          <li key={p.id} className="text-stone-800">
+                                            • <strong>{p.medicine_name}</strong> — {p.quantity}
+                                            {p.usage_instructions ? ` — ${p.usage_instructions}` : ''}
+                                          </li>
+                                        ))}
+                                    </ul>
                                   </div>
-                                  <ul className="mt-1 space-y-1 pl-3.5">
-                                    {activeRecord.pill_prescription_items
-                                      .filter((p) => p.item_type === 'vi_thuoc')
-                                      .map((p) => (
-                                        <li key={p.id} className="text-stone-800">
-                                          • <strong>{p.medicine_name}</strong> — {p.quantity}
-                                          {p.usage_instructions ? ` — ${p.usage_instructions}` : ''}
-                                        </li>
-                                      ))}
-                                  </ul>
-                                </div>
-                              )}
+                                )}
 
                               {/* 4. Thuốc thành phẩm */}
                               {activeRecord.pill_prescription_items.some(
                                 (p) => p.item_type !== 'vi_thuoc'
                               ) && (
-                                <div>
-                                  <div className="flex items-center justify-between gap-2">
-                                    <p className="flex items-center gap-1.5 font-bold text-indigo-800">
-                                      <span className="h-1.5 w-1.5 rounded-full bg-indigo-600" />
-                                      Thuốc thành phẩm
-                                    </p>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setPrintJob({
-                                          record: activeRecord,
-                                          type: 'prescription',
-                                          prescriptionCategory: 'pills',
-                                        })
-                                      }
-                                      title="In Đơn thuốc thành phẩm (A5)"
-                                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/70 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-700 hover:bg-indigo-100"
-                                    >
-                                      <Printer className="h-3 w-3" />
-                                      In đơn
-                                    </button>
+                                  <div>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <p className="flex items-center gap-1.5 font-bold text-indigo-800">
+                                        <span className="h-1.5 w-1.5 rounded-full bg-indigo-600" />
+                                        Thuốc thành phẩm
+                                      </p>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPrintJob({
+                                            record: activeRecord,
+                                            type: 'prescription',
+                                            prescriptionCategory: 'pills',
+                                          })
+                                        }
+                                        title="In Đơn thuốc thành phẩm (A5)"
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/70 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                                      >
+                                        <Printer className="h-3 w-3" />
+                                        In đơn
+                                      </button>
+                                    </div>
+                                    <ul className="mt-1 space-y-1 pl-3.5">
+                                      {activeRecord.pill_prescription_items
+                                        .filter((p) => p.item_type !== 'vi_thuoc')
+                                        .map((p) => (
+                                          <li key={p.id} className="text-stone-800">
+                                            • <strong>{p.medicine_name}</strong> — {p.quantity}
+                                            {p.usage_instructions ? ` — ${p.usage_instructions}` : ''}
+                                          </li>
+                                        ))}
+                                    </ul>
                                   </div>
-                                  <ul className="mt-1 space-y-1 pl-3.5">
-                                    {activeRecord.pill_prescription_items
-                                      .filter((p) => p.item_type !== 'vi_thuoc')
-                                      .map((p) => (
-                                        <li key={p.id} className="text-stone-800">
-                                          • <strong>{p.medicine_name}</strong> — {p.quantity}
-                                          {p.usage_instructions ? ` — ${p.usage_instructions}` : ''}
-                                        </li>
-                                      ))}
-                                  </ul>
-                                </div>
-                              )}
+                                )}
 
-                              {/* 4. Vật tư y tế nội bộ */}
+                              {/* 5. Vật tư y tế nội bộ */}
                               {activeRecord.record_medical_supplies.length > 0 && (
                                 <div>
                                   <p className="flex items-center gap-1.5 font-bold text-stone-600">
@@ -2942,6 +2893,19 @@ export function MedicalRecordsPage({
                                   </ul>
                                 </div>
                               )}
+
+                              {/* 6. Y lệnh khác */}
+                              {draftOtherOrders.trim() && (
+                                <div>
+                                  <p className="flex items-center gap-1.5 font-bold text-amber-800">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-amber-600" />
+                                    Y lệnh khác
+                                  </p>
+                                  <p className="mt-1 whitespace-pre-line pl-3.5 leading-relaxed text-stone-700">
+                                    {draftOtherOrders.trim()}
+                                  </p>
+                                </div>
+                              )}
                             </div>
 
                             {/* Total & Payment Footer inside Chỉ định */}
@@ -2949,13 +2913,13 @@ export function MedicalRecordsPage({
                               <div className="flex flex-wrap items-center gap-3 text-stone-600">
                                 {(patientEpisodes[0]?.id === activeRecord.id ||
                                   Number(activeRecord.consultation_fee) > 0) && (
-                                  <span>
-                                    Phí khám:{' '}
-                                    <strong className="text-stone-800">
-                                      {formatCurrency(activeRecord.consultation_fee)}
-                                    </strong>
-                                  </span>
-                                )}
+                                    <span>
+                                      Phí khám:{' '}
+                                      <strong className="text-stone-800">
+                                        {formatCurrency(activeRecord.consultation_fee)}
+                                      </strong>
+                                    </span>
+                                  )}
                                 <span>
                                   Tổng tiền:{' '}
                                   <strong className="text-emerald-800">
@@ -2970,27 +2934,6 @@ export function MedicalRecordsPage({
                                 >
                                   {activeRecord.payment_status}
                                 </span>
-                              </div>
-
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setPrintJob({ record: activeRecord, type: 'indication' })
-                                  }
-                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50"
-                                >
-                                  <Printer className="h-3 w-3" />
-                                  In phiếu CĐ
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setPrintJob({ record: activeRecord, type: 'payment' })}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-white px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-50"
-                                >
-                                  <Printer className="h-3 w-3" />
-                                  In phiếu TT
-                                </button>
                               </div>
                             </div>
                           </div>
@@ -3016,7 +2959,7 @@ export function MedicalRecordsPage({
                         </div>
                       </div>
 
-                      {/* Bottom-Right Action Strip (matching exact 3 floating icons in screenshot) */}
+                      {/* Bottom-Right Action Strip */}
                       <div className="flex items-center justify-end gap-2 pt-0.5">
                         <button
                           type="button"
@@ -3027,24 +2970,6 @@ export function MedicalRecordsPage({
                         >
                           <Save className="h-4 w-4" />
                           {savingDraft ? 'Đang lưu...' : 'Lưu'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPrintJob({ record: activeRecord, type: 'treatment_sheet' })}
-                          title="In Phiếu điều trị (A4)"
-                          className="flex h-9 w-9 items-center justify-center rounded-full bg-sky-500 text-white shadow-md transition hover:bg-sky-600"
-                        >
-                          <Printer className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setWorkbenchTab('yhct_chart')
-                          }}
-                          title="Mở Bệnh án ngoại trú YHCT (MS: 19/BV-01)"
-                          className="flex h-9 w-9 items-center justify-center rounded-full bg-violet-500 text-white shadow-md transition hover:bg-violet-600"
-                        >
-                          <FileHeart className="h-4 w-4" />
                         </button>
                       </div>
                     </div>
@@ -3071,8 +2996,8 @@ export function MedicalRecordsPage({
                               type="button"
                               onClick={() => setSelectedChartMode(ch.id)}
                               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${isCurrent
-                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 shadow-2xs'
-                                  : 'border-stone-200 bg-white text-stone-600 hover:border-emerald-200 hover:text-stone-900'
+                                ? 'border-emerald-300 bg-emerald-50 text-emerald-800 shadow-2xs'
+                                : 'border-stone-200 bg-white text-stone-600 hover:border-emerald-200 hover:text-stone-900'
                                 }`}
                             >
                               <span className="font-mono">{ch.chart_number}</span>
@@ -3090,8 +3015,8 @@ export function MedicalRecordsPage({
                           setNewChartNonce((n) => n + 1)
                         }}
                         className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${selectedChartMode === 'new'
-                            ? 'bg-emerald-700 text-white shadow-2xs'
-                            : 'border border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50'
+                          ? 'bg-emerald-700 text-white shadow-2xs'
+                          : 'border border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50'
                           }`}
                       >
                         <Plus className="h-3.5 w-3.5" />
@@ -3259,83 +3184,219 @@ export function MedicalRecordsPage({
             open={paymentModalOpen}
             onClose={() => setPaymentModalOpen(false)}
             title="Thu phí & Thanh toán"
+            subtitle={`${(selectedPatient?.full_name || '').toUpperCase()} • ${activeRecord.payment_status}`}
+            maxWidthClass="max-w-xl"
           >
-            <div className="space-y-4 text-sm">
-              <div className="rounded-xl bg-emerald-50/70 p-4 ring-1 ring-emerald-200/80">
-                <p className="text-xs text-stone-600">
-                  Bệnh nhân: <strong className="uppercase">{selectedPatient?.full_name}</strong>
-                </p>
-                <p className="mt-1 text-lg font-bold text-emerald-800">
-                  Tổng tiền thu: {formatCurrency(activeRecord.total_amount)}
-                </p>
-                <p className="mt-0.5 text-xs text-stone-600">
-                  Trạng thái hiện tại: <strong>{activeRecord.payment_status}</strong>
-                </p>
-                {Number(activeRecord.total_amount) <= 0 && (
-                  <p className="mt-1.5 text-xs font-medium text-amber-700">
-                    Tổng tiền bằng 0 đ — xác nhận thanh toán sẽ không tạo Hóa đơn điện tử.
-                  </p>
-                )}
-              </div>
+            {(() => {
+              const feeItems: Array<{
+                category: string
+                name: string
+                unit: string
+                qty: number
+                unitPrice: number
+                total: number
+              }> = []
 
-              <div>
-                <label className="mb-1 block text-xs font-medium text-stone-700">
-                  Phương thức thanh toán
-                </label>
-                <select
-                  disabled={isLocked}
-                  value={paymentMethodDraft}
-                  onChange={(e) => setPaymentMethodDraft(e.target.value)}
-                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-600"
-                >
-                  {PAYMENT_METHODS.map((pm) => (
-                    <option key={pm} value={pm}>
-                      {pm}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              const isFirstEpisode = patientEpisodes[0]?.id === activeRecord.id
+              const consultFee = Math.max(0, Number(activeRecord.consultation_fee) || 0)
+              if (isFirstEpisode || consultFee > 0) {
+                feeItems.push({
+                  category: 'Khám bệnh',
+                  name: 'Khám Y học cổ truyền',
+                  unit: 'Lần',
+                  qty: 1,
+                  unitPrice: consultFee,
+                  total: consultFee,
+                })
+              }
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200 pt-3">
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaymentModalOpen(false)
-                      setPrintJob({ record: activeRecord, type: 'payment' })
-                    }}
-                    className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
-                  >
-                    <Printer className="h-3.5 w-3.5" />
-                    In Phiếu TT (QR)
-                  </button>
-                  {onIssueInvoice && !activeRecordInvoicedNo && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPaymentModalOpen(false)
-                        onIssueInvoice(activeRecord.id)
-                      }}
-                      className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100"
-                    >
-                      <Receipt className="h-3.5 w-3.5" />
-                      Xuất HĐĐT
-                    </button>
+              for (const rt of activeRecord.record_treatments) {
+                const qty = Math.max(1, Number(rt.sessions) || 1)
+                const unitPrice = Math.max(0, Number(rt.unit_price) || 0)
+                feeItems.push({
+                  category: 'Thủ thuật',
+                  name: rt.treatment_name,
+                  unit: 'Lần',
+                  qty,
+                  unitPrice,
+                  total: Math.round(qty * unitPrice),
+                })
+              }
+
+              const herbItems = activeRecord.prescription_items ?? []
+              const dosageDays = Number(activeRecord.dosage_days) || 0
+              if (herbItems.length > 0 && dosageDays > 0) {
+                const perDayTotal = Math.round(
+                  herbItems.reduce(
+                    (sum, h) => sum + Number(h.dosage_grams || 0) * Number(h.unit_price || 0),
+                    0
+                  )
+                )
+                feeItems.push({
+                  category: 'Thuốc thang',
+                  name: activeRecord.formula_name?.trim()
+                    ? `Thuốc thang (${activeRecord.formula_name.trim()})`
+                    : 'Thuốc thang Đông y',
+                  unit: 'Thang',
+                  qty: dosageDays,
+                  unitPrice: perDayTotal,
+                  total: Math.round(dosageDays * perDayTotal),
+                })
+              }
+
+              for (const p of activeRecord.pill_prescription_items ?? []) {
+                const parsedQty = parseFloat(p.quantity)
+                const qty = Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 1
+                const unitText =
+                  p.quantity.replace(/^[0-9.,\s]+/, '').trim() ||
+                  (p.item_type === 'vi_thuoc' ? 'g' : 'Hộp')
+                const unitPrice = Math.max(0, Number(p.unit_price) || 0)
+                feeItems.push({
+                  category: p.item_type === 'vi_thuoc' ? 'Vị thuốc' : 'Thuốc thành phẩm',
+                  name: p.medicine_name,
+                  unit: unitText,
+                  qty,
+                  unitPrice,
+                  total: Math.round(qty * unitPrice),
+                })
+              }
+
+              const itemsGrandTotal = feeItems.reduce((sum, item) => sum + item.total, 0)
+              const displayTotal =
+                Number(activeRecord.total_amount) > 0
+                  ? Number(activeRecord.total_amount)
+                  : itemsGrandTotal
+
+              return (
+                <div className="space-y-3 text-xs">
+                  {/* Compact Fee Breakdown Table */}
+                  <div className="max-h-64 overflow-auto rounded-xl border border-stone-200">
+                    <table className="w-full border-collapse text-left">
+                      <thead className="sticky top-0 bg-stone-50 text-[11px] font-semibold text-stone-500">
+                        <tr className="border-b border-stone-200">
+                          <th className="w-8 px-2 py-2 text-center">#</th>
+                          <th className="px-2 py-2">Khoản thu</th>
+                          <th className="w-20 px-2 py-2 text-right">SL</th>
+                          <th className="w-24 px-2 py-2 text-right">Đơn giá</th>
+                          <th className="w-26 px-2.5 py-2 text-right">Thành tiền</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-100">
+                        {feeItems.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={5}
+                              className="px-3 py-5 text-center italic text-stone-400"
+                            >
+                              Chưa có khoản thu nào trong đợt điều trị này.
+                            </td>
+                          </tr>
+                        ) : (
+                          feeItems.map((item, idx) => (
+                            <tr key={`${item.category}-${idx}`} className="hover:bg-stone-50/60">
+                              <td className="px-2 py-1.5 text-center text-stone-400">{idx + 1}</td>
+                              <td className="px-2 py-1.5 font-medium text-stone-900">
+                                {item.name}
+                              </td>
+                              <td className="whitespace-nowrap px-2 py-1.5 text-right text-stone-600">
+                                {item.qty} {item.unit}
+                              </td>
+                              <td className="whitespace-nowrap px-2 py-1.5 text-right text-stone-600">
+                                {formatCurrency(item.unitPrice)}
+                              </td>
+                              <td className="whitespace-nowrap px-2.5 py-1.5 text-right font-semibold text-stone-900">
+                                {formatCurrency(item.total)}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                      <tfoot>
+                        <tr className="border-t border-stone-200 bg-emerald-50/70">
+                          <td
+                            colSpan={4}
+                            className="px-2.5 py-2.5 text-right font-bold text-stone-700"
+                          >
+                            Tổng cộng
+                          </td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right text-sm font-extrabold text-emerald-800">
+                            {formatCurrency(displayTotal)}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+
+                  {displayTotal <= 0 && (
+                    <p className="rounded-lg bg-amber-50 px-3 py-1.5 text-[11.5px] font-medium text-amber-800 ring-1 ring-amber-200/80">
+                      Tổng tiền bằng 0 đ — xác nhận thanh toán sẽ không tạo Hóa đơn điện tử.
+                    </p>
                   )}
-                </div>
 
-                {activeRecord.payment_status !== 'Đã thanh toán' && !isLocked && (
-                  <button
-                    type="button"
-                    onClick={() => void handleConfirmPayment()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
-                  >
-                    <CheckCircle2 className="h-4 w-4" />
-                    Xác nhận đã thu tiền
-                  </button>
-                )}
-              </div>
-            </div>
+                  {/* Compact Payment Method + Actions Bar */}
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-stone-200 pt-3">
+                    <div className="inline-flex rounded-xl border border-stone-200 bg-stone-50 p-0.5">
+                      {PAYMENT_METHODS.map((pm) => {
+                        const active = paymentMethodDraft === pm
+                        return (
+                          <button
+                            key={pm}
+                            type="button"
+                            disabled={isLocked}
+                            onClick={() => {
+                              setPaymentMethodDraft(pm)
+                              setRecords((prev) =>
+                                prev.map((r) =>
+                                  r.id === activeRecord.id ? { ...r, payment_method: pm } : r
+                                )
+                              )
+                              void supabase
+                                .from('medical_records')
+                                .update({ payment_method: pm })
+                                .eq('id', activeRecord.id)
+                            }}
+                            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:opacity-60 ${active
+                                ? 'bg-white text-emerald-800 shadow-2xs ring-1 ring-stone-200'
+                                : 'text-stone-600 hover:text-stone-900'
+                              }`}
+                          >
+                            {pm}
+                          </button>
+                        )
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentModalOpen(false)
+                          setPrintJob({
+                            record: { ...activeRecord, payment_method: paymentMethodDraft },
+                            type: 'payment',
+                          })
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                        In phiếu TT
+                      </button>
+
+                      {activeRecord.payment_status !== 'Đã thanh toán' && !isLocked && (
+                        <button
+                          type="button"
+                          onClick={() => void handleConfirmPayment()}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          Xác nhận thu tiền
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )
+            })()}
           </Modal>
 
           {/* Xác nhận Kết HS Modal */}
@@ -3460,7 +3521,7 @@ export function MedicalRecordsPage({
                 onClick={() => void handleSaveVisitTime()}
                 className="rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
               >
-                {savingVisitTime ? 'Đang lưu...' : 'Lưu thời gian'}
+                {savingVisitTime ? 'Đang lưu...' : 'Lưu'}
               </button>
             </div>
           </div>
@@ -3500,9 +3561,10 @@ export function MedicalRecordsPage({
                   const orderLines: string[] = []
                   if (ep.record_treatments.length > 0) {
                     for (const rt of ep.record_treatments) {
-                      orderLines.push(
-                        `- ${rt.treatment_name} (${rt.sessions} lần)${rt.notes ? ` — ${rt.notes}` : ''}`
-                      )
+                      orderLines.push(`- ${rt.treatment_name} (${rt.sessions} lần)`)
+                      if (rt.notes?.trim()) {
+                        orderLines.push(`  ${rt.notes.trim()}`)
+                      }
                     }
                   }
                   if (ep.prescription_items.length > 0) {

@@ -26,17 +26,18 @@ export const INVOICE_PROVIDERS = [
 ] as const
 
 export const MINVOICE_SANDBOX_URL = 'https://0106026495-999.minvoice.site'
+export const MINVOICE_SANDBOX_PORTAL_URL = 'https://staging.minvoice.com.vn/#/'
 
 export const MINVOICE_ISSUE_MODES = [
   {
-    value: 'save_sign',
-    label: 'Phát hành & Ký gửi CQT ngay (/SaveSign)',
-    description: 'Tạo, ký số mềm/máy tính tiền và gửi thẳng CQT trong 1 bước',
+    value: 'save_draft',
+    label: 'Chữ ký số USB Token — Đẩy Chờ ký (/Save)',
+    description: 'Đẩy hóa đơn Chờ ký lên M-Invoice để cắm USB Token ký trên cổng M-Invoice rồi đồng bộ CQT về',
   },
   {
-    value: 'save_draft',
-    label: 'Đẩy lên M-Invoice ở trạng thái Chờ ký (/Save)',
-    description: 'Tạo hóa đơn Chờ ký trên M-Invoice để kiểm tra hoặc ký bằng USB Token / bấm Ký sau',
+    value: 'save_sign',
+    label: 'Chữ ký số HSM / Cloud CA — Ký & gửi CQT ngay (/SaveSign)',
+    description: 'Tạo, ký số tự động trên máy chủ M-Invoice (yêu cầu HSM/Cloud CA) và gửi thẳng CQT trong 1 bước',
   },
 ] as const
 
@@ -50,6 +51,15 @@ export function resolveMinvoiceBaseUrl(
   if (isSandbox) return MINVOICE_SANDBOX_URL
   const cleanMst = (sellerTaxCode ?? '').replace(/[^0-9-]/g, '')
   return cleanMst ? `https://${cleanMst}.minvoice.app` : 'https://<MST>.minvoice.app'
+}
+
+export function resolveMinvoicePortalUrl(
+  isSandbox: boolean,
+  sellerTaxCode: string | null | undefined
+): string {
+  if (isSandbox) return MINVOICE_SANDBOX_PORTAL_URL
+  const cleanMst = (sellerTaxCode ?? '').replace(/[^0-9-]/g, '')
+  return cleanMst ? `https://${cleanMst}.minvoice.net` : 'https://minvoice.vn'
 }
 
 export function getProviderLabel(provider: string): string {

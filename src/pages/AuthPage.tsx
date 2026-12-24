@@ -546,7 +546,7 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
                     disabled={submitting}
                     className="mt-2 flex w-full items-center justify-center rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    {submitting ? 'Đang cập nhật...' : 'Lưu mật khẩu mới'}
+                    {submitting ? 'Đang lưu...' : 'Lưu'}
                   </button>
 
                   <button

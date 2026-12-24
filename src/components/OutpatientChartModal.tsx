@@ -354,9 +354,10 @@ function buildTreatmentSheetEntries(records: LinkedVisitRecord[]): TreatmentShee
 
     const orderParts: string[] = []
     for (const rt of rec.record_treatments ?? []) {
-      orderParts.push(
-        `- ${rt.treatment_name} (${rt.sessions} lần)${rt.notes ? ` — ${rt.notes}` : ''}`
-      )
+      orderParts.push(`- ${rt.treatment_name} (${rt.sessions} lần)`)
+      if (rt.notes?.trim()) {
+        orderParts.push(`  ${rt.notes.trim()}`)
+      }
     }
     if ((rec.prescription_items?.length ?? 0) > 0 && rec.dosage_days > 0) {
       const herbs = rec.prescription_items
@@ -828,7 +829,7 @@ export function OutpatientChartModal({
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
             >
               <Save className="h-3.5 w-3.5" />
-              {saving ? 'Đang lưu...' : 'Lưu bệnh án'}
+              {saving ? 'Đang lưu...' : 'Lưu'}
             </button>
             {!inline && onClose && (
               <button

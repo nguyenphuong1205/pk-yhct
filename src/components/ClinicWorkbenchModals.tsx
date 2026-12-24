@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
-import { AlertTriangle, ArrowLeft, ArrowRight, Plus, Search, Trash2, UserPlus } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowRight, Plus, Printer, Search, Trash2, UserPlus, X } from 'lucide-react'
 import { Modal } from './Modal'
 import { TreatmentSearchSelect } from './TreatmentSearchSelect'
 import { MedicineSearchSelect } from './MedicineSearchSelect'
@@ -8,6 +8,7 @@ import { PatientSearchSelect } from './PatientSearchSelect'
 import { VietnamAddressInput } from './VietnamAddressInput'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
+import { useClinicRooms } from '../lib/clinicRooms'
 import { formatCurrency, formatDateTime, normalizeVietnameseText } from '../lib/format'
 import {
   loadIcd10Catalog,
@@ -158,6 +159,18 @@ export function normalizeVitalSigns(raw: unknown): VitalSignsData {
  * 1. ICD-10 + ICDYHCT Diagnosis Picker Modal (+ Chính Ctrl+1 / + Phụ Ctrl+Alt)
  *    - Supports multi-select for BOTH primary (CHÍNH) and secondary (PHỤ) diagnoses!
  * ============================================================================ */
+function parseMappedIcdCodes(groupCode: string | null | undefined): string[] {
+  if (!groupCode) return []
+  return Array.from(
+    new Set(
+      groupCode
+        .split(/[,;/\s]+/)
+        .map((s) => s.trim().toUpperCase())
+        .filter((s) => /^[A-Z][0-9]{2}(\.[0-9A-Z]+)?$/.test(s))
+    )
+  )
+}
+
 export function IcdDiagnosisPickerModal({
   open,
   mode,
@@ -180,13 +193,21 @@ export function IcdDiagnosisPickerModal({
   const [yhctQuery, setYhctQuery] = useState('')
   const deferredIcdQuery = useDeferredValue(icdQuery)
   const deferredYhctQuery = useDeferredValue(yhctQuery)
+  const [filterDirection, setFilterDirection] = useState<'none' | 'icd_to_yhct' | 'yhct_to_icd'>(
+    'none'
+  )
   const [selectedIcd, setSelectedIcd] = useState<{ code: string; name: string }>({
     code: '',
     name: '',
   })
-  const [selectedYhct, setSelectedYhct] = useState<{ code: string; name: string }>({
+  const [selectedYhct, setSelectedYhct] = useState<{
+    code: string
+    name: string
+    mappedIcdCodes: string[]
+  }>({
     code: '',
     name: '',
+    mappedIcdCodes: [],
   })
   const [queuedItems, setQueuedItems] = useState<DiagnosisEntry[]>([])
 
@@ -194,8 +215,9 @@ export function IcdDiagnosisPickerModal({
     if (!open) return
     setIcdQuery('')
     setYhctQuery('')
+    setFilterDirection('none')
     setSelectedIcd({ code: '', name: '' })
-    setSelectedYhct({ code: '', name: '' })
+    setSelectedYhct({ code: '', name: '', mappedIcdCodes: [] })
     setQueuedItems([])
 
     if (icd10Items.length > 0 && yhctItems.length > 0) return
@@ -208,34 +230,261 @@ export function IcdDiagnosisPickerModal({
       .finally(() => setLoading(false))
   }, [open, icd10Items.length, yhctItems.length])
 
-  const icdMatches = useMemo(
+  // Fast O(1) lookup indexes for bidirectional YHHĐ (ICD-10) <-> YHCT (ICDYHCT) filtering
+  const icdIndex = useMemo(() => {
+    const byCode = new Map<string, CatalogDiseaseItem>()
+    const byParent = new Map<string, CatalogDiseaseItem[]>()
+    for (const item of icd10Items) {
+      if (!item.is_active) continue
+      const code = item.icd_code.toUpperCase()
+      byCode.set(code, item)
+      const dotIdx = code.indexOf('.')
+      if (dotIdx > 0) {
+        const parent = code.slice(0, dotIdx)
+        const list = byParent.get(parent)
+        if (list) list.push(item)
+        else byParent.set(parent, [item])
+      }
+    }
+    return { byCode, byParent }
+  }, [icd10Items])
+
+  const yhctIndex = useMemo(() => {
+    const byIcdCode = new Map<string, CatalogDiseaseItem[]>()
+    const byIcdParent = new Map<string, CatalogDiseaseItem[]>()
+    for (const item of yhctItems) {
+      if (!item.is_active) continue
+      const codes = parseMappedIcdCodes(item.group_code)
+      for (const code of codes) {
+        const exactList = byIcdCode.get(code)
+        if (exactList) exactList.push(item)
+        else byIcdCode.set(code, [item])
+
+        const dotIdx = code.indexOf('.')
+        if (dotIdx > 0) {
+          const parent = code.slice(0, dotIdx)
+          const parentList = byIcdParent.get(parent)
+          if (parentList) parentList.push(item)
+          else byIcdParent.set(parent, [item])
+        }
+      }
+    }
+    return { byIcdCode, byIcdParent }
+  }, [yhctItems])
+
+  const lookupYhctForIcdCodes = useMemo(() => {
+    return (codes: string[], limit = 40): CatalogDiseaseItem[] => {
+      const normalized = Array.from(
+        new Set(codes.map((c) => c.trim().toUpperCase()).filter(Boolean))
+      )
+      if (normalized.length === 0) return []
+      const seen = new Set<string>()
+      const result: CatalogDiseaseItem[] = []
+      const pushList = (list: CatalogDiseaseItem[] | undefined) => {
+        if (!list) return
+        for (const it of list) {
+          if (seen.has(it.icd_code)) continue
+          seen.add(it.icd_code)
+          result.push(it)
+          if (result.length >= limit) return
+        }
+      }
+
+      // Pass 1: exact ICD-10 match (e.g. M54.2 -> M54.2)
+      for (const code of normalized) {
+        pushList(yhctIndex.byIcdCode.get(code))
+        if (result.length >= limit) return result
+      }
+      // Pass 2: sub-code matches when selecting 3-char parent (e.g. M54 -> M54.0, M54.2...)
+      for (const code of normalized) {
+        if (!code.includes('.')) {
+          pushList(yhctIndex.byIcdParent.get(code))
+          if (result.length >= limit) return result
+        }
+      }
+      // Pass 3: parent match when selecting leaf code (e.g. G47.0 -> G47)
+      for (const code of normalized) {
+        if (code.includes('.')) {
+          pushList(yhctIndex.byIcdCode.get(code.split('.')[0]))
+          if (result.length >= limit) return result
+        }
+      }
+      return result
+    }
+  }, [yhctIndex])
+
+  const lookupIcdForMappedCodes = useMemo(() => {
+    return (codes: string[], limit = 40): CatalogDiseaseItem[] => {
+      const normalized = Array.from(
+        new Set(codes.map((c) => c.trim().toUpperCase()).filter(Boolean))
+      )
+      if (normalized.length === 0) return []
+      const seen = new Set<string>()
+      const result: CatalogDiseaseItem[] = []
+      const pushItem = (it: CatalogDiseaseItem | undefined) => {
+        if (!it || seen.has(it.icd_code)) return
+        seen.add(it.icd_code)
+        result.push(it)
+      }
+
+      // Pass 1: exact ICD-10 match
+      for (const code of normalized) {
+        pushItem(icdIndex.byCode.get(code))
+        if (result.length >= limit) return result
+      }
+      // Pass 2: child sub-codes (e.g. G47 -> G47.0..G47.9, or M54.2 -> M54.2x)
+      for (const code of normalized) {
+        const parentKey = code.includes('.') ? code.split('.')[0] : code
+        const children = icdIndex.byParent.get(parentKey)
+        if (children) {
+          for (const child of children) {
+            const cUpper = child.icd_code.toUpperCase()
+            if (!code.includes('.') || cUpper.startsWith(`${code}.`)) {
+              pushItem(child)
+              if (result.length >= limit) return result
+            }
+          }
+        }
+      }
+      // Pass 3: parent fallback (e.g. M54.5 -> M54)
+      for (const code of normalized) {
+        if (code.includes('.')) {
+          pushItem(icdIndex.byCode.get(code.split('.')[0]))
+          if (result.length >= limit) return result
+        }
+      }
+      return result
+    }
+  }, [icdIndex])
+
+  // Direct text search results for each side
+  const rawIcdSearchMatches = useMemo(
     () =>
       searchCatalogDiseases(icd10Items, deferredIcdQuery, {
-        limit: 25,
+        limit: 30,
         activeOnly: true,
         preferLeaf: true,
       }),
     [icd10Items, deferredIcdQuery]
   )
 
-  const yhctMatches = useMemo(() => {
-    const manualQuery = deferredYhctQuery.trim()
-    if (manualQuery) {
-      return searchCatalogDiseases(yhctItems, manualQuery, { limit: 30, activeOnly: true })
+  const rawYhctSearchMatches = useMemo(
+    () =>
+      searchCatalogDiseases(yhctItems, deferredYhctQuery, {
+        limit: 30,
+        activeOnly: true,
+      }),
+    [yhctItems, deferredYhctQuery]
+  )
+
+  // Bidirectional auto-filtered lists + filter labels
+  const { icdMatches, icdFilterLabel, icdNoMappingNotice } = useMemo(() => {
+    const manualIcd = deferredIcdQuery.trim()
+    if (manualIcd) {
+      return {
+        icdMatches: rawIcdSearchMatches,
+        icdFilterLabel: '',
+        icdNoMappingNotice: false,
+      }
     }
-    const icd = selectedIcd.code.trim()
-    if (!icd) {
-      return searchCatalogDiseases(yhctItems, '', { limit: 30, activeOnly: true })
+
+    // 1) Explicit click on YHCT item -> filter YHHĐ by its mapped ICD-10 codes
+    if (filterDirection === 'yhct_to_icd' && selectedYhct.code) {
+      if (selectedYhct.mappedIcdCodes.length === 0) {
+        return {
+          icdMatches: rawIcdSearchMatches,
+          icdFilterLabel: '',
+          icdNoMappingNotice: true,
+        }
+      }
+      const mapped = lookupIcdForMappedCodes(selectedYhct.mappedIcdCodes, 40)
+      return {
+        icdMatches: mapped,
+        icdFilterLabel: `${selectedYhct.code} (${selectedYhct.mappedIcdCodes.join(', ')})`,
+        icdNoMappingNotice: false,
+      }
     }
-    let matches = searchCatalogDiseases(yhctItems, icd, { limit: 30, activeOnly: true })
-    if (matches.length === 0 && icd.length > 5) {
-      matches = searchCatalogDiseases(yhctItems, icd.slice(0, 5), { limit: 30, activeOnly: true })
+
+    // 2) Live typing in YHCT search while YHHĐ search is empty -> auto-filter YHHĐ by top YHCT results
+    const manualYhct = deferredYhctQuery.trim()
+    if (manualYhct && filterDirection !== 'icd_to_yhct') {
+      const mappedCodes = rawYhctSearchMatches
+        .slice(0, 15)
+        .flatMap((it) => parseMappedIcdCodes(it.group_code))
+      if (mappedCodes.length > 0) {
+        const mapped = lookupIcdForMappedCodes(mappedCodes, 40)
+        if (mapped.length > 0) {
+          return {
+            icdMatches: mapped,
+            icdFilterLabel: `tìm kiếm YHCT "${manualYhct}"`,
+            icdNoMappingNotice: false,
+          }
+        }
+      }
     }
-    if (matches.length === 0 && icd.includes('.')) {
-      matches = searchCatalogDiseases(yhctItems, icd.split('.')[0], { limit: 30, activeOnly: true })
+
+    return {
+      icdMatches: rawIcdSearchMatches,
+      icdFilterLabel: '',
+      icdNoMappingNotice: false,
     }
-    return matches
-  }, [yhctItems, deferredYhctQuery, selectedIcd.code])
+  }, [
+    deferredIcdQuery,
+    deferredYhctQuery,
+    filterDirection,
+    selectedYhct.code,
+    selectedYhct.mappedIcdCodes,
+    rawIcdSearchMatches,
+    rawYhctSearchMatches,
+    lookupIcdForMappedCodes,
+  ])
+
+  const { yhctMatches, yhctFilterLabel } = useMemo(() => {
+    const manualYhct = deferredYhctQuery.trim()
+    if (manualYhct) {
+      return {
+        yhctMatches: rawYhctSearchMatches,
+        yhctFilterLabel: '',
+      }
+    }
+
+    // 1) Explicit click on YHHĐ (ICD-10) item -> filter YHCT by that ICD-10 code
+    if (filterDirection === 'icd_to_yhct' && selectedIcd.code) {
+      const mapped = lookupYhctForIcdCodes([selectedIcd.code], 40)
+      return {
+        yhctMatches: mapped,
+        yhctFilterLabel: selectedIcd.code,
+      }
+    }
+
+    // 2) Live typing in YHHĐ search while YHCT search is empty -> auto-filter YHCT by top ICD-10 results
+    const manualIcd = deferredIcdQuery.trim()
+    if (manualIcd && filterDirection !== 'yhct_to_icd') {
+      const topCodes = rawIcdSearchMatches.slice(0, 10).map((it) => it.icd_code)
+      if (topCodes.length > 0) {
+        const mapped = lookupYhctForIcdCodes(topCodes, 40)
+        if (mapped.length > 0) {
+          return {
+            yhctMatches: mapped,
+            yhctFilterLabel: `tìm kiếm YHHĐ "${manualIcd}"`,
+          }
+        }
+      }
+    }
+
+    return {
+      yhctMatches: rawYhctSearchMatches,
+      yhctFilterLabel: '',
+    }
+  }, [
+    deferredYhctQuery,
+    deferredIcdQuery,
+    filterDirection,
+    selectedIcd.code,
+    rawYhctSearchMatches,
+    rawIcdSearchMatches,
+    lookupYhctForIcdCodes,
+  ])
 
   const existingSet = useMemo(
     () => new Set(existingCodes.map((c) => c.toUpperCase())),
@@ -249,32 +498,63 @@ export function IcdDiagnosisPickerModal({
 
   const toggleIcdQuick = (item: CatalogDiseaseItem) => {
     const codeUpper = item.icd_code.toUpperCase()
-    setQueuedItems((prev) => {
-      const existsIdx = prev.findIndex((x) => x.icdCode.toUpperCase() === codeUpper)
-      if (existsIdx >= 0) {
-        return prev.filter((_, i) => i !== existsIdx)
+    const alreadyQueued = queuedItems.some((x) => x.icdCode.toUpperCase() === codeUpper)
+
+    if (alreadyQueued) {
+      setQueuedItems((prev) => prev.filter((x) => x.icdCode.toUpperCase() !== codeUpper))
+      if (selectedIcd.code.toUpperCase() === codeUpper) {
+        setSelectedIcd({ code: '', name: '' })
+        if (filterDirection === 'icd_to_yhct') {
+          setFilterDirection('none')
+        }
       }
-      return [
-        ...prev,
-        {
-          id: `diag-${Date.now()}-${Math.random()}`,
-          isPrimary: isPrimaryMode,
-          icdCode: item.icd_code,
-          icdName: item.name_vi,
-          yhctCode: '',
-          yhctName: '',
-        },
-      ]
-    })
+      return
+    }
+
+    // If user selected YHCT first (yhct_to_icd mode), pair this ICD-10 with that selected YHCT automatically
+    const pairWithSelectedYhct = filterDirection === 'yhct_to_icd' && Boolean(selectedYhct.code)
+
+    setQueuedItems((prev) => [
+      ...prev,
+      {
+        id: `diag-${Date.now()}-${Math.random()}`,
+        isPrimary: isPrimaryMode,
+        icdCode: item.icd_code,
+        icdName: item.name_vi,
+        yhctCode: pairWithSelectedYhct ? selectedYhct.code : '',
+        yhctName: pairWithSelectedYhct ? selectedYhct.name : '',
+      },
+    ])
     setSelectedIcd({ code: item.icd_code, name: item.name_vi })
+
+    if (!pairWithSelectedYhct) {
+      setSelectedYhct({ code: '', name: '', mappedIcdCodes: [] })
+      setYhctQuery('')
+      setFilterDirection('icd_to_yhct')
+    }
   }
 
   const handleAttachYhct = (item: CatalogDiseaseItem) => {
-    setSelectedYhct({ code: item.icd_code, name: item.name_vi })
-    if (selectedIcd.code) {
-      const codeUpper = selectedIcd.code.toUpperCase()
+    const mappedCodes = parseMappedIcdCodes(item.group_code)
+    setSelectedYhct({
+      code: item.icd_code,
+      name: item.name_vi,
+      mappedIcdCodes: mappedCodes,
+    })
+
+    const activeIcdCode = selectedIcd.code.trim().toUpperCase()
+    const activeQueued = activeIcdCode
+      ? queuedItems.find((x) => x.icdCode.toUpperCase() === activeIcdCode)
+      : undefined
+
+    // Case 1: User already picked an ICD-10 (and is pairing YHCT to it in icd_to_yhct mode, or it's still unpaired)
+    const shouldAttachToActiveIcd =
+      Boolean(activeIcdCode) &&
+      (filterDirection === 'icd_to_yhct' || (activeQueued && !activeQueued.yhctCode))
+
+    if (shouldAttachToActiveIcd) {
       setQueuedItems((prev) => {
-        const idx = prev.findIndex((x) => x.icdCode.toUpperCase() === codeUpper)
+        const idx = prev.findIndex((x) => x.icdCode.toUpperCase() === activeIcdCode)
         if (idx >= 0) {
           return prev.map((x, i) =>
             i === idx ? { ...x, yhctCode: item.icd_code, yhctName: item.name_vi } : x
@@ -292,7 +572,13 @@ export function IcdDiagnosisPickerModal({
           },
         ]
       })
+      return
     }
+
+    // Case 2: User picked YHCT first (or started a new YHCT selection) -> auto-filter YHHĐ on the left!
+    setSelectedIcd({ code: '', name: '' })
+    setIcdQuery('')
+    setFilterDirection('yhct_to_icd')
   }
 
   const handleAddCurrentPairToQueue = () => {
@@ -324,9 +610,10 @@ export function IcdDiagnosisPickerModal({
       ]
     })
     setSelectedIcd({ code: '', name: '' })
-    setSelectedYhct({ code: '', name: '' })
+    setSelectedYhct({ code: '', name: '', mappedIcdCodes: [] })
     setIcdQuery('')
     setYhctQuery('')
+    setFilterDirection('none')
   }
 
   const handleSubmit = () => {
@@ -471,14 +758,57 @@ export function IcdDiagnosisPickerModal({
                 type="text"
                 autoFocus
                 value={icdQuery}
-                onChange={(e) => setIcdQuery(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setIcdQuery(val)
+                  if (filterDirection === 'yhct_to_icd') {
+                    setFilterDirection('none')
+                  }
+                }}
                 placeholder="Tìm mã (VD: M54.2, I10, E11) hoặc tên bệnh..."
-                className="w-full rounded-lg border border-stone-200 py-1.5 pr-3 pl-8 text-xs outline-none focus:border-emerald-600"
+                className="w-full rounded-lg border border-stone-200 py-1.5 pr-7 pl-8 text-xs outline-none focus:border-emerald-600"
               />
+              {icdQuery && (
+                <button
+                  type="button"
+                  onClick={() => setIcdQuery('')}
+                  title="Xóa từ khóa"
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
             </div>
+            {icdFilterLabel && (
+              <div className="mb-1.5 flex items-center justify-between gap-2 rounded-lg bg-teal-50 px-2 py-1 text-[11px] text-teal-800 ring-1 ring-teal-200/80">
+                <span className="truncate">
+                  Đang lọc theo YHCT: <strong>{icdFilterLabel}</strong>
+                </span>
+                {filterDirection === 'yhct_to_icd' && (
+                  <button
+                    type="button"
+                    onClick={() => setFilterDirection('none')}
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 font-semibold text-teal-700 hover:bg-teal-100"
+                  >
+                    <X className="h-3 w-3" />
+                    Bỏ lọc
+                  </button>
+                )}
+              </div>
+            )}
+            {icdNoMappingNotice && (
+              <div className="mb-1.5 rounded-lg bg-amber-50 px-2 py-1 text-[11px] text-amber-800 ring-1 ring-amber-200/80">
+                Mã YHCT <strong>{selectedYhct.code}</strong> không có mã ICD-10 ánh xạ — nhập từ
+                khóa để chọn YHHĐ thủ công.
+              </div>
+            )}
             <div className="h-56 overflow-y-auto rounded-lg border border-stone-100">
               {loading ? (
                 <p className="p-4 text-center text-xs text-stone-400">Đang nạp ICD-10...</p>
+              ) : icdMatches.length === 0 ? (
+                <p className="p-4 text-center text-xs text-stone-400">
+                  Không có mã ICD-10 khớp tự động — nhập từ khóa để tìm.
+                </p>
               ) : (
                 <ul className="divide-y divide-stone-100">
                   {icdMatches.map((item) => {
@@ -556,11 +886,54 @@ export function IcdDiagnosisPickerModal({
               <input
                 type="text"
                 value={yhctQuery}
-                onChange={(e) => setYhctQuery(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setYhctQuery(val)
+                  if (filterDirection === 'icd_to_yhct') {
+                    setFilterDirection('none')
+                  }
+                }}
                 placeholder="Tìm mã U (VD: U62) hoặc bệnh danh YHCT..."
-                className="w-full rounded-lg border border-stone-200 py-1.5 pr-3 pl-8 text-xs outline-none focus:border-emerald-600"
+                className="w-full rounded-lg border border-stone-200 py-1.5 pr-7 pl-8 text-xs outline-none focus:border-emerald-600"
               />
+              {yhctQuery && (
+                <button
+                  type="button"
+                  onClick={() => setYhctQuery('')}
+                  title="Xóa từ khóa"
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
             </div>
+            {yhctFilterLabel && (
+              <div
+                className={`mb-1.5 flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[11px] ring-1 ${
+                  isPrimaryMode
+                    ? 'bg-rose-50 text-rose-800 ring-rose-200/80'
+                    : 'bg-sky-50 text-sky-800 ring-sky-200/80'
+                }`}
+              >
+                <span className="truncate">
+                  Đang lọc theo YHHĐ: <strong>{yhctFilterLabel}</strong>
+                </span>
+                {filterDirection === 'icd_to_yhct' && (
+                  <button
+                    type="button"
+                    onClick={() => setFilterDirection('none')}
+                    className={`inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 font-semibold ${
+                      isPrimaryMode
+                        ? 'text-rose-700 hover:bg-rose-100'
+                        : 'text-sky-700 hover:bg-sky-100'
+                    }`}
+                  >
+                    <X className="h-3 w-3" />
+                    Bỏ lọc
+                  </button>
+                )}
+              </div>
+            )}
             <div className="h-56 overflow-y-auto rounded-lg border border-stone-100">
               {loading ? (
                 <p className="p-4 text-center text-xs text-stone-400">Đang nạp ICDYHCT...</p>
@@ -639,13 +1012,7 @@ export function IcdDiagnosisPickerModal({
                 : 'bg-sky-600 hover:bg-sky-700'
             }`}
           >
-            {isPrimaryMode
-              ? queuedItems.length > 0
-                ? `Thêm ${queuedItems.length} chẩn đoán CHÍNH`
-                : 'Thêm chẩn đoán CHÍNH'
-              : queuedItems.length > 0
-                ? `Thêm ${queuedItems.length} chẩn đoán PHỤ`
-                : 'Thêm chẩn đoán PHỤ'}
+            Lưu
           </button>
         </div>
       </div>
@@ -671,7 +1038,10 @@ export function ProcedureOrderModal({
   locked: boolean
   saving: boolean
   onClose: () => void
-  onSave: (nextRows: TreatmentOrderRow[]) => Promise<void>
+  onSave: (
+    nextRows: TreatmentOrderRow[],
+    options?: { printAfterSave?: boolean }
+  ) => Promise<void>
 }) {
   const [draft, setDraft] = useState<TreatmentOrderRow[]>([])
 
@@ -815,7 +1185,7 @@ export function ProcedureOrderModal({
           <p className="text-sm font-bold text-emerald-800">
             Tổng tiền thủ thuật: {formatCurrency(total)}
           </p>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={onClose}
@@ -824,16 +1194,32 @@ export function ProcedureOrderModal({
               Đóng
             </button>
             {!locked && (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() =>
-                  void onSave(draft.filter((r) => r.treatment_name.trim().length > 0))
-                }
-                className="rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
-              >
-                {saving ? 'Đang lưu...' : 'Lưu chỉ định'}
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={saving || !draft.some((r) => r.treatment_name.trim().length > 0)}
+                  onClick={() =>
+                    void onSave(
+                      draft.filter((r) => r.treatment_name.trim().length > 0),
+                      { printAfterSave: true }
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  {saving ? 'Đang lưu...' : 'Lưu & In'}
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() =>
+                    void onSave(draft.filter((r) => r.treatment_name.trim().length > 0))
+                  }
+                  className="rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                >
+                  {saving ? 'Đang lưu...' : 'Lưu'}
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -879,6 +1265,7 @@ export function PrescriptionOrderModal({
     herbRows: HerbOrderRow[]
     singleHerbRows: PillOrderRow[]
     pillRows: PillOrderRow[]
+    printCategory?: 'decoction' | 'single_herbs' | 'pills'
   }) => Promise<void>
 }) {
   const [tab, setTab] = useState<'decoction' | 'herbs' | 'pills'>('decoction')
@@ -1056,23 +1443,47 @@ export function PrescriptionOrderModal({
               </div>
             </div>
 
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-stone-700">Danh sách vị thuốc</span>
               {!locked && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (Number(dosageDays) <= 0) setDosageDays('5')
-                    setHerbRows((prev) => [
-                      ...prev,
-                      { herb_id: '', herb_name: '', dosage_grams: '12', unit_price: '0', notes: '' },
-                    ])
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Thêm vị thuốc
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={
+                      herbRows.length === 0 &&
+                      !formulaName.trim() &&
+                      !usageInstructions.trim() &&
+                      Number(dosageDays) <= 0 &&
+                      !selectedTemplateId
+                    }
+                    onClick={() => {
+                      setSelectedTemplateId('')
+                      setFormulaName('')
+                      setDosageDays('0')
+                      setUsageInstructions('')
+                      setHerbRows([])
+                    }}
+                    title="Xóa toàn bộ đơn thuốc thang Đông y"
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Xóa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (Number(dosageDays) <= 0) setDosageDays('5')
+                      setHerbRows((prev) => [
+                        ...prev,
+                        { herb_id: '', herb_name: '', dosage_grams: '12', unit_price: '0', notes: '' },
+                      ])
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Thêm vị thuốc
+                  </button>
+                </div>
               )}
             </div>
 
@@ -1441,7 +1852,7 @@ export function PrescriptionOrderModal({
             Vị thuốc: <strong className="text-stone-900">{formatCurrency(singleHerbTotal)}</strong> •
             Thành phẩm: <strong className="text-stone-900">{formatCurrency(pillTotal)}</strong>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={onClose}
@@ -1449,25 +1860,68 @@ export function PrescriptionOrderModal({
             >
               Đóng
             </button>
-            {!locked && (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() =>
-                  void onSave({
-                    formulaName,
-                    dosageDays,
-                    usageInstructions,
-                    herbRows: herbRows.filter((h) => h.herb_name.trim().length > 0),
-                    singleHerbRows: singleHerbRows.filter((h) => h.medicine_name.trim().length > 0),
-                    pillRows: pillRows.filter((p) => p.medicine_name.trim().length > 0),
-                  })
-                }
-                className="rounded-xl bg-blue-600 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
-              >
-                {saving ? 'Đang lưu...' : 'Lưu đơn thuốc'}
-              </button>
-            )}
+            {!locked && (() => {
+              const validHerbs = herbRows.filter((h) => h.herb_name.trim().length > 0)
+              const validSingleHerbs = singleHerbRows.filter(
+                (h) => h.medicine_name.trim().length > 0
+              )
+              const validPills = pillRows.filter((p) => p.medicine_name.trim().length > 0)
+              const resolvedPrintCategory: 'decoction' | 'single_herbs' | 'pills' | undefined =
+                tab === 'decoction' && validHerbs.length > 0
+                  ? 'decoction'
+                  : tab === 'herbs' && validSingleHerbs.length > 0
+                    ? 'single_herbs'
+                    : tab === 'pills' && validPills.length > 0
+                      ? 'pills'
+                      : validHerbs.length > 0
+                        ? 'decoction'
+                        : validSingleHerbs.length > 0
+                          ? 'single_herbs'
+                          : validPills.length > 0
+                            ? 'pills'
+                            : undefined
+
+              return (
+                <>
+                  <button
+                    type="button"
+                    disabled={saving || !resolvedPrintCategory}
+                    onClick={() =>
+                      void onSave({
+                        formulaName,
+                        dosageDays,
+                        usageInstructions,
+                        herbRows: validHerbs,
+                        singleHerbRows: validSingleHerbs,
+                        pillRows: validPills,
+                        printCategory: resolvedPrintCategory,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-blue-600 bg-blue-50 px-4 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    {saving ? 'Đang lưu...' : 'Lưu & In'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() =>
+                      void onSave({
+                        formulaName,
+                        dosageDays,
+                        usageInstructions,
+                        herbRows: validHerbs,
+                        singleHerbRows: validSingleHerbs,
+                        pillRows: validPills,
+                      })
+                    }
+                    className="rounded-xl bg-blue-600 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+                  >
+                    {saving ? 'Đang lưu...' : 'Lưu'}
+                  </button>
+                </>
+              )
+            })()}
           </div>
         </div>
       </div>
@@ -1659,7 +2113,8 @@ export function ReceivePatientModal({
   onOpenExistingDossier?: (patientId: number) => void
   onPatientCreated?: (patient: Patient) => void
 }) {
-  const { user } = useAuth()
+  const { user, clinic } = useAuth()
+  const { activeRooms } = useClinicRooms(clinic?.id)
   const [patientId, setPatientId] = useState('')
   const [room, setRoom] = useState(defaultRoom)
   const [examStatus, setExamStatus] = useState<'Chờ khám' | 'Đang điều trị'>(defaultStatus)
@@ -1919,7 +2374,7 @@ export function ReceivePatientModal({
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
             >
               <UserPlus className="h-3.5 w-3.5" />
-              {savingPatient ? 'Đang lưu...' : 'Lưu & Chọn bệnh nhân'}
+              {savingPatient ? 'Đang lưu...' : 'Lưu'}
             </button>
           </div>
         </form>
@@ -1957,9 +2412,9 @@ export function ReceivePatientModal({
                   disabled={Boolean(openDossier)}
                   className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:text-stone-400"
                 >
-                  {CLINIC_ROOMS.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
+                  {activeRooms.map((r) => (
+                    <option key={r.id} value={r.name}>
+                      {r.name}
                     </option>
                   ))}
                 </select>

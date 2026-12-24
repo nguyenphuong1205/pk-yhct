@@ -351,7 +351,7 @@ export function PatientFormPage({
           </button>
           <button type="submit" disabled={saving} className="ui-btn-primary">
             <Save className="h-4 w-4" />
-            {saving ? 'Đang lưu...' : editing ? 'Lưu thay đổi' : 'Lưu'}
+            {saving ? 'Đang lưu...' : 'Lưu'}
           </button>
         </div>
       </div>
