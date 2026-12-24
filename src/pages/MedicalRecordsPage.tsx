@@ -1388,12 +1388,37 @@ export function MedicalRecordsPage({
       return
     }
 
+    const rxHerbItems = activeRecord.prescription_items ?? []
+    const rxPillItems = activeRecord.pill_prescription_items ?? []
+    const hasPrescribedMedicines = rxHerbItems.length > 0 || rxPillItems.length > 0
+
+    // Auto-assign pharmacy dispensing queue number (STT phát thuốc) immediately after Thu phí
+    let assignedQueueNumber: number | null = null
+    if (hasPrescribedMedicines) {
+      try {
+        const { data: queueData } = await supabase.rpc('checkin_pharmacy_queue', {
+          p_code: activeRecord.pharmacy_qr_token || String(activeRecord.id),
+        })
+        if (queueData && typeof queueData === 'object' && !Array.isArray(queueData)) {
+          const qNum = Number((queueData as { queue_number?: unknown }).queue_number)
+          if (Number.isFinite(qNum) && qNum > 0) {
+            assignedQueueNumber = qNum
+          }
+        }
+      } catch {
+        // Non-blocking: payment already succeeded, staff can still assign STT in Nhà thuốc
+      }
+    }
+    const queueSuffix = assignedQueueNumber
+      ? ` • STT phát thuốc: #${String(assignedQueueNumber).padStart(2, '0')}`
+      : ''
+
     const recordTotal = Math.max(0, Number(activeRecord.total_amount) || 0)
     if (recordTotal <= 0) {
       setPaymentModalOpen(false)
       await loadData()
       onNotify(
-        'Đã xác nhận thu phí (Tổng tiền 0 đ — không tạo Hóa đơn điện tử & Đơn thuốc quốc gia).'
+        `Đã xác nhận thu phí (Tổng tiền 0 đ — không tạo Hóa đơn điện tử & Đơn thuốc quốc gia)${queueSuffix}.`
       )
       return
     }
@@ -1610,8 +1635,6 @@ export function MedicalRecordsPage({
 
     // Auto-create / sync National e-Prescription ONLY after Thu phí AND when total medicine cost > 0
     let rxSyncStatus: 'created' | 'updated' | 'deleted' | 'skipped' = 'skipped'
-    const rxHerbItems = activeRecord.prescription_items ?? []
-    const rxPillItems = activeRecord.pill_prescription_items ?? []
     const rxDosageDays = Number(activeRecord.dosage_days) || 0
     const rxHerbTotal =
       rxHerbItems.length > 0 && rxDosageDays > 0
@@ -1689,10 +1712,10 @@ export function MedicalRecordsPage({
           : ''
     onNotify(
       skippedZeroInvoice
-        ? 'Đã xác nhận thu phí (Tổng tiền 0 đ — không tạo Hóa đơn điện tử & Đơn thuốc quốc gia).'
+        ? `Đã xác nhận thu phí (Tổng tiền 0 đ — không tạo Hóa đơn điện tử & Đơn thuốc quốc gia)${queueSuffix}.`
         : invoiceCreated
-          ? `Đã xác nhận thu phí, tạo Hóa đơn điện tử (Chờ xuất)${rxSuffix}!`
-          : `Đã xác nhận thu phí, cập nhật Hóa đơn điện tử (Chờ xuất)${rxSuffix}!`
+          ? `Đã xác nhận thu phí, tạo Hóa đơn điện tử (Chờ xuất)${rxSuffix}${queueSuffix}!`
+          : `Đã xác nhận thu phí, cập nhật Hóa đơn điện tử (Chờ xuất)${rxSuffix}${queueSuffix}!`
     )
   }
 
