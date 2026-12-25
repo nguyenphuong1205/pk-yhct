@@ -158,7 +158,7 @@ export function DashboardPage({
         supabase
           .from('medical_records')
           .select(
-            'id, patient_id, visit_date, exam_status, payment_status, room, tcm_diagnosis, patients(full_name, patient_code)'
+            'id, patient_id, visit_date, exam_status, payment_status, total_amount, room, tcm_diagnosis, patients(full_name, patient_code)'
           )
           .neq('exam_status', 'Hoàn tất')
           .order('visit_date', { ascending: true }),
@@ -191,7 +191,9 @@ export function DashboardPage({
           30,
           Math.floor((now.getTime() - firstDate.getTime()) / (1000 * 60 * 60 * 24))
         )
-        const unpaidCount = recs.filter((r) => r.payment_status !== 'Đã thanh toán').length
+        const unpaidCount = recs.filter(
+          (r) => r.payment_status !== 'Đã thanh toán' && Number(r.total_amount || 0) !== 0
+        ).length
 
         overdueList.push({
           patientId,

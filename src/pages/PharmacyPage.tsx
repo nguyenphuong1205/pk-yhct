@@ -52,9 +52,9 @@ interface PharmacyPageProps {
   onNotify: (message: string, type?: 'success' | 'error') => void
 }
 
-type DispenseStatus = 'Chờ soạn' | 'Đang soạn' | 'Đã phát' | 'Đã hủy'
+type DispenseStatus = 'Chờ soạn' | 'Đang soạn' | 'Đã soạn xong' | 'Đã phát' | 'Đã hủy'
 type StatusFilter =
-  | 'Chờ soạn & Đang soạn'
+  | 'Chưa phát'
   | 'Hàng đợi hôm nay'
   | DispenseStatus
   | 'Tất cả'
@@ -63,6 +63,7 @@ type CategoryFilter = 'Tất cả' | 'decoction' | 'single_herbs' | 'pills'
 const DISPENSE_BADGE: Record<string, string> = {
   'Chờ soạn': 'bg-amber-50 text-amber-800 ring-amber-200',
   'Đang soạn': 'bg-sky-50 text-sky-800 ring-sky-200',
+  'Đã soạn xong': 'bg-violet-50 text-violet-800 ring-violet-200',
   'Đã phát': 'bg-emerald-50 text-emerald-800 ring-emerald-200',
   'Đã hủy': 'bg-rose-50 text-rose-700 ring-rose-200',
 }
@@ -93,7 +94,7 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
   const [updatingId, setUpdatingId] = useState<number | null>(null)
 
   const [search, setSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('Chờ soạn & Đang soạn')
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('Chưa phát')
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('Tất cả')
   const [paymentFilter, setPaymentFilter] = useState<'Tất cả' | 'Đã thanh toán' | 'Chưa thanh toán'>(
     'Tất cả'
@@ -334,21 +335,28 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
         onNotify(
           nextStatus === 'Đã phát'
             ? `Đã xác nhận phát thuốc cho ${patName} và tự động trừ tồn kho.`
-            : nextStatus === 'Đã hủy'
-              ? wasDispensed
-                ? `Đã hủy đơn thuốc của ${patName} và tự động hoàn lại tồn kho.`
-                : `Đã hủy đơn thuốc của ${patName}.`
-              : nextStatus === 'Đang soạn'
+            : nextStatus === 'Đã soạn xong'
+              ? `Đã chuyển đơn của ${patName} sang Đã soạn xong (chờ phát).`
+              : nextStatus === 'Đã hủy'
                 ? wasDispensed
-                  ? `Đã chuyển đơn của ${patName} sang Đang soạn và hoàn lại tồn kho.`
-                  : `Đã chuyển đơn của ${patName} sang Đang soạn.`
-                : wasDispensed
-                  ? `Đã chuyển đơn của ${patName} về Chờ soạn và hoàn lại tồn kho.`
-                  : `Đã chuyển đơn của ${patName} về Chờ soạn.`
+                  ? `Đã hủy đơn thuốc của ${patName} và tự động hoàn lại tồn kho.`
+                  : `Đã hủy đơn thuốc của ${patName}.`
+                : nextStatus === 'Đang soạn'
+                  ? wasDispensed
+                    ? `Đã chuyển đơn của ${patName} sang Đang soạn và hoàn lại tồn kho.`
+                    : `Đã chuyển đơn của ${patName} sang Đang soạn.`
+                  : wasDispensed
+                    ? `Đã chuyển đơn của ${patName} về Chờ soạn và hoàn lại tồn kho.`
+                    : `Đã chuyển đơn của ${patName} về Chờ soạn.`
         )
       }
       if (nextStatus === 'Đã hủy' && activeOrder?.id === rec.id) {
         setActiveOrder(null)
+      } else if (activeOrder?.id === rec.id) {
+        setActiveOrder((prev) => (prev ? { ...prev, dispense_status: nextStatus } : null))
+        if (nextStatus === 'Đã soạn xong') {
+          setCheckedKeys(buildAllCheckedKeys(rec))
+        }
       }
       await loadQueue(true)
     } catch (err) {
@@ -361,9 +369,20 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
     }
   }
 
+  const buildAllCheckedKeys = (rec: PharmacyRecord): Record<string, boolean> => {
+    const keys: Record<string, boolean> = {}
+    for (const h of rec.prescription_items ?? []) {
+      keys[`dec-${h.id}`] = true
+    }
+    for (const p of rec.pill_prescription_items ?? []) {
+      keys[p.item_type === 'vi_thuoc' ? `single-${p.id}` : `pill-${p.id}`] = true
+    }
+    return keys
+  }
+
   const openOrderDetail = (rec: PharmacyRecord) => {
     setActiveOrder(rec)
-    setCheckedKeys({})
+    setCheckedKeys(rec.dispense_status === 'Đã soạn xong' ? buildAllCheckedKeys(rec) : {})
   }
 
   const toggleCheck = (key: string) => {
@@ -384,8 +403,8 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
       const st = (rec.dispense_status || 'Chờ soạn') as DispenseStatus
       if (statusFilter === 'Hàng đợi hôm nay') {
         if (!isQueuedToday(rec)) return false
-      } else if (statusFilter === 'Chờ soạn & Đang soạn') {
-        if (st !== 'Chờ soạn' && st !== 'Đang soạn') return false
+      } else if (statusFilter === 'Chưa phát') {
+        if (st !== 'Chờ soạn' && st !== 'Đang soạn' && st !== 'Đã soạn xong') return false
       } else if (statusFilter !== 'Tất cả' && st !== statusFilter) {
         return false
       }
@@ -447,6 +466,7 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
   const todayQueueCount = records.filter((r) => isQueuedToday(r)).length
   const waitingCount = records.filter((r) => (r.dispense_status || 'Chờ soạn') === 'Chờ soạn').length
   const preparingCount = records.filter((r) => r.dispense_status === 'Đang soạn').length
+  const preparedCount = records.filter((r) => r.dispense_status === 'Đã soạn xong').length
   const dispensedTodayCount = records.filter(
     (r) => r.dispense_status === 'Đã phát' && (r.dispensed_at ?? '').slice(0, 10) === todayVn
   ).length
@@ -537,7 +557,7 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <div className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-stone-200/80">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-stone-500">Hàng đợi hôm nay</p>
@@ -563,6 +583,15 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
           </div>
           <p className="mt-1.5 text-2xl font-bold text-sky-700">{preparingCount}</p>
           <p className="mt-0.5 text-[11px] text-stone-400">Đang cân thang / đóng gói</p>
+        </div>
+
+        <div className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-stone-200/80">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium text-stone-500">Đã soạn xong</p>
+            <ClipboardCheck className="h-4 w-4 text-violet-600" />
+          </div>
+          <p className="mt-1.5 text-2xl font-bold text-violet-700">{preparedCount}</p>
+          <p className="mt-0.5 text-[11px] text-stone-400">Sẵn sàng giao bệnh nhân</p>
         </div>
 
         <div className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-stone-200/80">
@@ -629,10 +658,11 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
-              'Chờ soạn & Đang soạn',
+              'Chưa phát',
               'Hàng đợi hôm nay',
               'Chờ soạn',
               'Đang soạn',
+              'Đã soạn xong',
               'Đã phát',
               'Đã hủy',
               'Tất cả',
@@ -652,15 +682,17 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
                     : 'border border-stone-200 bg-white text-stone-600 hover:bg-stone-50'
                 }`}
               >
-                {st === 'Chờ soạn & Đang soạn' && (
+                {st === 'Chưa phát' && (
                   <span className="inline-flex items-center gap-0.5">
                     <span className="h-2 w-2 rounded-full bg-amber-400" />
                     <span className="h-2 w-2 rounded-full bg-sky-400" />
+                    <span className="h-2 w-2 rounded-full bg-violet-400" />
                   </span>
                 )}
                 {st === 'Hàng đợi hôm nay' && <ListOrdered className="h-3.5 w-3.5" />}
                 {st === 'Chờ soạn' && <span className="h-2 w-2 rounded-full bg-amber-400" />}
                 {st === 'Đang soạn' && <span className="h-2 w-2 rounded-full bg-sky-400" />}
+                {st === 'Đã soạn xong' && <span className="h-2 w-2 rounded-full bg-violet-400" />}
                 {st === 'Đã phát' && <span className="h-2 w-2 rounded-full bg-emerald-400" />}
                 {st === 'Đã hủy' && <span className="h-2 w-2 rounded-full bg-rose-400" />}
                 {label}
@@ -736,9 +768,11 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
                                 className={`inline-flex min-w-12 items-center justify-center rounded-xl px-2.5 py-1 font-mono text-sm font-black ring-1 ${
                                   st === 'Đã phát'
                                     ? 'bg-stone-100 text-stone-500 ring-stone-200'
-                                    : st === 'Đang soạn'
-                                      ? 'bg-sky-600 text-white ring-sky-700'
-                                      : 'bg-emerald-700 text-white ring-emerald-800'
+                                    : st === 'Đã soạn xong'
+                                      ? 'bg-violet-600 text-white ring-violet-700'
+                                      : st === 'Đang soạn'
+                                        ? 'bg-sky-600 text-white ring-sky-700'
+                                        : 'bg-emerald-700 text-white ring-emerald-800'
                                 }`}
                               >
                                 {formatQueueBadge(rec.pharmacy_queue_number)}
@@ -871,17 +905,6 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
                                 </>
                               )}
                             </button>
-
-                            {st === 'Chờ soạn' && (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void updateDispenseStatus(rec, 'Đang soạn')}
-                                className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 ring-1 ring-sky-200/80 hover:bg-sky-100 disabled:opacity-50"
-                              >
-                                Soạn
-                              </button>
-                            )}
 
                             {st !== 'Đã phát' && st !== 'Đã hủy' && (
                               <button
@@ -1527,26 +1550,15 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
                       Bắt đầu soạn
                     </button>
                   )}
-                  {st !== 'Đã phát' && st !== 'Đã hủy' && (
+                  {(st === 'Chờ soạn' || st === 'Đang soạn') && (
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void updateDispenseStatus(activeOrder, 'Đã hủy')}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                      onClick={() => void updateDispenseStatus(activeOrder, 'Đã soạn xong')}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
                     >
-                      <Ban className="h-3.5 w-3.5" />
-                      Hủy
-                    </button>
-                  )}
-                  {st !== 'Đã phát' && st !== 'Đã hủy' && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void updateDispenseStatus(activeOrder, 'Đã phát')}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-                    >
-                      <CheckCircle2 className="h-4 w-4" />
-                      Xác nhận Đã phát thuốc
+                      <Check className="h-3.5 w-3.5" />
+                      Đã soạn xong
                     </button>
                   )}
                   {st === 'Đã hủy' && (

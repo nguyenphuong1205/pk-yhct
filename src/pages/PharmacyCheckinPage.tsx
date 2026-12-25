@@ -21,7 +21,7 @@ export interface PharmacyCheckinResult {
   dosage_days: number
   prescription_type: string | null
   payment_status: string
-  dispense_status: 'Chờ soạn' | 'Đang soạn' | 'Đã phát' | string
+  dispense_status: 'Chờ soạn' | 'Đang soạn' | 'Đã soạn xong' | 'Đã phát' | 'Đã hủy' | string
   queue_number: number
   queue_date: string | null
   queued_at: string | null
@@ -94,19 +94,26 @@ export function PharmacyCheckinPage({ initialCode, onExit }: PharmacyCheckinPage
           label: 'Đã phát thuốc',
           desc: 'Đơn thuốc này đã hoàn tất phát thuốc.',
         }
-      : ticket?.dispense_status === 'Đang soạn'
+      : ticket?.dispense_status === 'Đã soạn xong'
         ? {
-            badge: 'bg-sky-100 text-sky-900 ring-sky-300',
-            icon: BriefcaseMedical,
-            label: 'Nhà thuốc đang soạn',
-            desc: 'Dược sĩ đang chuẩn bị đơn thuốc của bạn. Vui lòng chờ gọi số.',
+            badge: 'bg-violet-100 text-violet-900 ring-violet-300',
+            icon: PackageCheck,
+            label: 'Đã soạn xong — Mời nhận thuốc',
+            desc: 'Đơn thuốc của bạn đã được soạn xong. Vui lòng đến quầy Nhà thuốc để nhận thuốc.',
           }
-        : {
-            badge: 'bg-amber-100 text-amber-900 ring-amber-300',
-            icon: Clock,
-            label: 'Đang trong hàng đợi (Chờ soạn)',
-            desc: 'Đơn thuốc đã được đưa vào hàng đợi Nhà thuốc. Vui lòng giữ số thứ tự này.',
-          }
+        : ticket?.dispense_status === 'Đang soạn'
+          ? {
+              badge: 'bg-sky-100 text-sky-900 ring-sky-300',
+              icon: BriefcaseMedical,
+              label: 'Nhà thuốc đang soạn',
+              desc: 'Dược sĩ đang chuẩn bị đơn thuốc của bạn. Vui lòng chờ gọi số.',
+            }
+          : {
+              badge: 'bg-amber-100 text-amber-900 ring-amber-300',
+              icon: Clock,
+              label: 'Đang trong hàng đợi (Chờ soạn)',
+              desc: 'Đơn thuốc đã được đưa vào hàng đợi Nhà thuốc. Vui lòng giữ số thứ tự này.',
+            }
 
   const StatusIcon = statusConfig.icon
 

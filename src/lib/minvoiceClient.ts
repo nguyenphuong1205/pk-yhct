@@ -93,23 +93,29 @@ export async function signInvoiceOnMinvoice(invoiceId: number) {
 
 export async function syncInvoiceWithMinvoice(invoiceId: number) {
   return callMinvoiceProxy<
-    BaseProxyResponse & { invoice?: { status?: string; [key: string]: unknown } | null }
+    BaseProxyResponse & {
+      invoice?: { status?: string; [key: string]: unknown } | null
+      contentUpdated?: boolean
+      itemsUpdated?: boolean
+    }
   >({
     action: 'sync_invoice',
     invoiceId,
   })
 }
 
-export async function syncPendingMinvoiceBatch() {
+export async function syncPendingMinvoiceBatch(includeAllRecent = false) {
   return callMinvoiceProxy<
     BaseProxyResponse & {
       checkedCount: number
       updatedCount: number
       newlyIssuedCount: number
       newlyCqtCount: number
+      contentUpdatedCount?: number
     }
   >({
     action: 'sync_pending_batch',
+    includeAllRecent,
   })
 }
 

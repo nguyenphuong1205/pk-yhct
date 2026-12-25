@@ -646,7 +646,11 @@ export function InvoicesPage({
     if (invRes.error) {
       onNotify('Không thể tải danh sách hóa đơn điện tử.', 'error')
     } else {
-      setInvoices((invRes.data as unknown as InvoiceWithItems[]) ?? [])
+      const nextInvoices = (invRes.data as unknown as InvoiceWithItems[]) ?? []
+      setInvoices(nextInvoices)
+      setPreviewInvoice((prev) =>
+        prev ? (nextInvoices.find((i) => i.id === prev.id) ?? prev) : null
+      )
     }
     if (!setRes.error && setRes.data) {
       setSettings(setRes.data)
@@ -1162,7 +1166,7 @@ export function InvoicesPage({
       syncInFlightRef.current = true
       setSyncingAll(true)
       try {
-        const res = await syncPendingMinvoiceBatch()
+        const res = await syncPendingMinvoiceBatch(manual)
         lastSyncTsRef.current = Date.now()
         setLastAutoSyncAt(new Date())
 
@@ -1170,10 +1174,12 @@ export function InvoicesPage({
           await loadAll()
           onNotify(
             res.newlyIssuedCount > 0
-              ? `Tự động đồng bộ M-Invoice: ${res.newlyIssuedCount} hóa đơn đã ký số & phát hành!`
-              : res.newlyCqtCount > 0
-                ? `Tự động đồng bộ M-Invoice: đã nhận mã CQT cho ${res.newlyCqtCount} hóa đơn.`
-                : res.message || `Đã đồng bộ ${res.updatedCount} hóa đơn từ M-Invoice.`
+              ? `Tự động đồng bộ M-Invoice: ${res.newlyIssuedCount} hóa đơn đã ký số & phát hành${res.contentUpdatedCount ? ` (${res.contentUpdatedCount} hóa đơn cập nhật nội dung)` : ''}!`
+              : res.contentUpdatedCount && res.contentUpdatedCount > 0
+                ? `Đồng bộ M-Invoice: đã cập nhật nội dung & chi tiết cho ${res.contentUpdatedCount} hóa đơn.`
+                : res.newlyCqtCount > 0
+                  ? `Tự động đồng bộ M-Invoice: đã nhận mã CQT cho ${res.newlyCqtCount} hóa đơn.`
+                  : res.message || `Đã đồng bộ ${res.updatedCount} hóa đơn từ M-Invoice.`
           )
         } else if (manual) {
           onNotify(res.message || 'Đã kiểm tra đồng bộ — chưa có thay đổi mới từ M-Invoice.')
@@ -1777,7 +1783,7 @@ export function InvoicesPage({
                                   type="button"
                                   disabled={busyInvoiceId === inv.id}
                                   onClick={() => void handleSyncMinvoice(inv)}
-                                  title="Đồng bộ trạng thái & mã CQT sau khi đã ký USB trên M-Invoice"
+                                  title="Đồng bộ trạng thái, nội dung & chi tiết từ M-Invoice"
                                   className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 ring-1 ring-sky-200 hover:bg-sky-100 disabled:opacity-50"
                                 >
                                   <RefreshCw
@@ -1825,7 +1831,7 @@ export function InvoicesPage({
                               type="button"
                               disabled={busyInvoiceId === inv.id}
                               onClick={() => void handleSyncMinvoice(inv)}
-                              title="Đồng bộ trạng thái & mã CQT từ M-Invoice"
+                              title="Đồng bộ trạng thái, nội dung & chi tiết từ M-Invoice"
                               className="rounded-lg p-1.5 text-stone-500 hover:bg-sky-50 hover:text-sky-700 disabled:opacity-50"
                             >
                               <RefreshCw
@@ -2432,16 +2438,14 @@ export function InvoicesPage({
                   <button
                     type="button"
                     disabled={busyInvoiceId === previewInvoice.id}
-                    onClick={async () => {
-                      await handleSyncMinvoice(previewInvoice)
-                      setPreviewInvoice(null)
-                    }}
+                    onClick={() => void handleSyncMinvoice(previewInvoice)}
+                    title="Đồng bộ trạng thái, thông tin người mua, danh sách dịch vụ & tổng tiền từ M-Invoice"
                     className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-white px-3.5 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-50 disabled:opacity-50"
                   >
                     <RefreshCw
                       className={`h-4 w-4 ${busyInvoiceId === previewInvoice.id ? 'animate-spin' : ''}`}
                     />
-                    Đồng bộ CQT
+                    Đồng bộ M-Invoice
                   </button>
                 )}
                 {previewInvoice.external_invoice_id && (

@@ -699,8 +699,19 @@ export function MedicalRecordsPage({
     [patientEpisodes, activeRecordId]
   )
 
-  const unpaidEpisodes = useMemo(
-    () => patientEpisodes.filter((ep) => ep.payment_status !== 'Đã thanh toán'),
+  const unpaidNonZeroEpisodes = useMemo(
+    () =>
+      patientEpisodes.filter(
+        (ep) => ep.payment_status !== 'Đã thanh toán' && Number(ep.total_amount || 0) !== 0
+      ),
+    [patientEpisodes]
+  )
+
+  const unpaidZeroEpisodes = useMemo(
+    () =>
+      patientEpisodes.filter(
+        (ep) => ep.payment_status !== 'Đã thanh toán' && Number(ep.total_amount || 0) === 0
+      ),
     [patientEpisodes]
   )
 
@@ -1213,17 +1224,18 @@ export function MedicalRecordsPage({
     }
   }
 
-  // Click Kết HS: require ALL visits paid before finishing, then open confirm modal
+  // Click Kết HS: require all non-zero visits paid before finishing; 0 đ visits are auto-marked paid on finish
   const handleRequestFinishDossier = () => {
     if (!activeRecord || patientEpisodes.length === 0) return
-    if (!isDossierFinished && unpaidEpisodes.length > 0) {
-      const unpaidLabels = unpaidEpisodes
+    if (!isDossierFinished && unpaidNonZeroEpisodes.length > 0) {
+      const unpaidLabels = unpaidNonZeroEpisodes
         .slice(0, 3)
         .map((ep) => formatShortDateTime(ep.visit_date))
         .join(', ')
-      const moreSuffix = unpaidEpisodes.length > 3 ? ` (+${unpaidEpisodes.length - 3} ngày khác)` : ''
+      const moreSuffix =
+        unpaidNonZeroEpisodes.length > 3 ? ` (+${unpaidNonZeroEpisodes.length - 3} ngày khác)` : ''
       onNotify(
-        `Chưa thể kết thúc hồ sơ: còn ${unpaidEpisodes.length} ngày khám chưa thanh toán (${unpaidLabels}${moreSuffix}). Vui lòng thu phí đầy đủ trước khi Kết HS.`,
+        `Chưa thể kết thúc hồ sơ: còn ${unpaidNonZeroEpisodes.length} ngày khám chưa thanh toán (${unpaidLabels}${moreSuffix}). Vui lòng thu phí đầy đủ trước khi Kết HS.`,
         'error'
       )
       return
@@ -1236,10 +1248,10 @@ export function MedicalRecordsPage({
     if (!activeRecord || patientEpisodes.length === 0) return
     const nextStatus: 'Hoàn tất' | 'Đang điều trị' = isDossierFinished ? 'Đang điều trị' : 'Hoàn tất'
 
-    if (nextStatus === 'Hoàn tất' && unpaidEpisodes.length > 0) {
+    if (nextStatus === 'Hoàn tất' && unpaidNonZeroEpisodes.length > 0) {
       setFinishConfirmOpen(false)
       onNotify(
-        `Chưa thể kết thúc hồ sơ: còn ${unpaidEpisodes.length} ngày khám chưa thanh toán.`,
+        `Chưa thể kết thúc hồ sơ: còn ${unpaidNonZeroEpisodes.length} ngày khám chưa thanh toán.`,
         'error'
       )
       return
@@ -1322,6 +1334,17 @@ export function MedicalRecordsPage({
         .in('id', episodeIds)
       if (error) throw error
 
+      // Auto-mark any unpaid 0 đ episodes as 'Đã thanh toán' when finishing the dossier
+      const autoPaidZeroIds =
+        nextStatus === 'Hoàn tất' ? unpaidZeroEpisodes.map((ep) => ep.id) : []
+      if (autoPaidZeroIds.length > 0) {
+        const { error: zeroPayErr } = await supabase
+          .from('medical_records')
+          .update({ payment_status: 'Đã thanh toán' })
+          .in('id', autoPaidZeroIds)
+        if (zeroPayErr) throw zeroPayErr
+      }
+
       if (resolvedChartId != null) {
         await supabase
           .from('outpatient_medical_charts')
@@ -1352,7 +1375,9 @@ export function MedicalRecordsPage({
       await loadData()
       onNotify(
         nextStatus === 'Hoàn tất'
-          ? 'Đã kết thúc hồ sơ khám bệnh.'
+          ? autoPaidZeroIds.length > 0
+            ? `Đã kết thúc hồ sơ khám bệnh và tự động chuyển ${autoPaidZeroIds.length} ngày điều trị 0 đ sang Đã thanh toán.`
+            : 'Đã kết thúc hồ sơ khám bệnh.'
           : 'Đã mở lại hồ sơ Đang điều trị.'
       )
     } catch (err) {
@@ -2348,8 +2373,8 @@ export function MedicalRecordsPage({
                     type="button"
                     onClick={handleRequestFinishDossier}
                     title={
-                      !isDossierFinished && unpaidEpisodes.length > 0
-                        ? `Còn ${unpaidEpisodes.length} ngày khám chưa thanh toán`
+                      !isDossierFinished && unpaidNonZeroEpisodes.length > 0
+                        ? `Còn ${unpaidNonZeroEpisodes.length} ngày khám chưa thanh toán`
                         : isDossierFinished
                           ? 'Mở lại hồ sơ đang điều trị'
                           : 'Kết thúc hồ sơ khám bệnh'
@@ -3439,14 +3464,19 @@ export function MedicalRecordsPage({
                 </p>
                 <p className="mt-1 text-xs text-stone-600">
                   Mã BN: <span className="font-mono font-semibold">{selectedPatient?.patient_code}</span>{' '}
-                  • Tổng số ngày khám: <strong>{patientEpisodes.length}</strong> (đã thanh toán đầy đủ)
+                  • Tổng số ngày khám: <strong>{patientEpisodes.length}</strong>{' '}
+                  {unpaidZeroEpisodes.length > 0 && !isDossierFinished
+                    ? `(${unpaidZeroEpisodes.length} ngày 0 đ sẽ tự động chuyển Đã thanh toán)`
+                    : '(đã thanh toán đầy đủ)'}
                 </p>
               </div>
 
               <p className="text-xs leading-relaxed text-stone-700">
                 {isDossierFinished
                   ? 'Bạn có chắc chắn muốn mở lại hồ sơ này sang trạng thái Đang điều trị không?'
-                  : 'Toàn bộ các ngày khám của bệnh nhân đã được thanh toán. Bạn có chắc chắn muốn kết thúc hồ sơ khám bệnh (chuyển sang Hoàn tất) không?'}
+                  : unpaidZeroEpisodes.length > 0
+                    ? `Các ngày có phát sinh chi phí đã thanh toán đầy đủ. ${unpaidZeroEpisodes.length} ngày điều trị Tổng tiền 0 đ sẽ tự động chuyển sang Đã thanh toán khi kết thúc hồ sơ. Bạn có chắc chắn muốn Kết HS không?`
+                    : 'Toàn bộ các ngày khám của bệnh nhân đã được thanh toán. Bạn có chắc chắn muốn kết thúc hồ sơ khám bệnh (chuyển sang Hoàn tất) không?'}
               </p>
 
               <div className="flex justify-end gap-2 border-t border-stone-200 pt-3">

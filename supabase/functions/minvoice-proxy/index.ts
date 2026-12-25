@@ -45,6 +45,7 @@ interface InvoiceItemRow {
 interface InvoiceRow {
   id: number;
   clinic_id: number;
+  user_id: string;
   medical_record_id: number | null;
   invoice_type: string;
   invoice_series: string;
@@ -70,6 +71,7 @@ interface InvoiceRow {
   external_invoice_id: string | null;
   external_key_api: string | null;
   external_status_code: number | null;
+  external_last_error: string | null;
   invoice_items: InvoiceItemRow[];
 }
 
@@ -215,6 +217,197 @@ function padInvoiceNumber(raw: unknown): string | null {
     return str.padStart(8, "0");
   }
   return str;
+}
+
+function pickTrimmedString(...values: unknown[]): string | null {
+  for (const v of values) {
+    if (typeof v === "string") {
+      const trimmed = v.trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+  }
+  return null;
+}
+
+function toFiniteNumber(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string" && raw.trim() !== "") {
+    const n = Number(raw.trim());
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+function mapMinvoiceVatRateToApp(raw: unknown): string {
+  const normalized = String(raw ?? "").trim().toUpperCase().replace("%", "");
+  if (
+    normalized === "0" ||
+    normalized === "5" ||
+    normalized === "8" ||
+    normalized === "10"
+  ) {
+    return normalized;
+  }
+  return "KCT";
+}
+
+function normalizeMinvoicePaymentMethod(raw: unknown, fallback: string): string {
+  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (!s) return fallback;
+  if (
+    s === "tm/ck" ||
+    (s.includes("tiền mặt") && s.includes("chuyển khoản")) ||
+    (s.includes("tm") && s.includes("ck"))
+  ) {
+    return "TM/CK";
+  }
+  if (s.includes("chuyển khoản") || s === "ck") return "Chuyển khoản";
+  if (s.includes("tiền mặt") || s === "tm") return "Tiền mặt";
+  return fallback;
+}
+
+function extractDateYmdFromMinvoice(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const match = raw.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : null;
+}
+
+function extractMinvoiceDetails(
+  invData: Record<string, unknown>,
+): Array<Record<string, unknown>> {
+  const details = invData.details;
+  if (!details) return [];
+  if (Array.isArray(details)) {
+    const out: Array<Record<string, unknown>> = [];
+    for (const entry of details) {
+      if (
+        entry &&
+        typeof entry === "object" &&
+        Array.isArray((entry as Record<string, unknown>).data)
+      ) {
+        for (const row of (entry as Record<string, unknown>).data as unknown[]) {
+          if (row && typeof row === "object") {
+            out.push(row as Record<string, unknown>);
+          }
+        }
+      } else if (entry && typeof entry === "object") {
+        out.push(entry as Record<string, unknown>);
+      }
+    }
+    return out;
+  }
+  if (
+    typeof details === "object" &&
+    Array.isArray((details as Record<string, unknown>).data)
+  ) {
+    return ((details as Record<string, unknown>).data as unknown[]).filter(
+      (row): row is Record<string, unknown> =>
+        Boolean(row && typeof row === "object"),
+    );
+  }
+  return [];
+}
+
+interface NormalizedInvoiceItemInput {
+  line_no: number;
+  item_code: string | null;
+  item_name: string;
+  unit: string;
+  quantity: number;
+  unit_price: number;
+  vat_rate: string;
+  amount_before_tax: number;
+  vat_amount: number;
+  line_total: number;
+}
+
+function parseMinvoiceDetailItems(
+  invData: Record<string, unknown>,
+  isVatInvoice: boolean,
+): NormalizedInvoiceItemInput[] {
+  const rawRows = extractMinvoiceDetails(invData);
+  if (rawRows.length === 0) return [];
+
+  const withOrder = rawRows.map((row, idx) => {
+    const parsedOrder = toFiniteNumber(row.stt_rec0);
+    return { row, order: parsedOrder !== null ? parsedOrder : idx + 1, idx };
+  });
+  withOrder.sort((a, b) => a.order - b.order || a.idx - b.idx);
+
+  const items: NormalizedInvoiceItemInput[] = [];
+  for (const { row } of withOrder) {
+    const itemName = pickTrimmedString(row.inv_itemName, row.ten);
+    if (!itemName) continue;
+
+    const rawQty = toFiniteNumber(row.inv_quantity ?? row.sluong);
+    const quantity = rawQty !== null && rawQty > 0 ? rawQty : 1;
+
+    const rawPrice = toFiniteNumber(row.inv_unitPrice ?? row.dgia);
+    const unitPrice = rawPrice !== null && rawPrice >= 0 ? rawPrice : 0;
+
+    const rawBeforeTax = toFiniteNumber(
+      row.inv_TotalAmountWithoutVat ?? row.inv_Amount ?? row.thtien,
+    );
+    const amountBeforeTax =
+      rawBeforeTax !== null
+        ? Math.max(0, rawBeforeTax)
+        : Math.max(0, Math.round(quantity * unitPrice));
+
+    const vatRate = isVatInvoice
+      ? mapMinvoiceVatRateToApp(row.ma_thue ?? row.tsuat)
+      : "KCT";
+
+    const rawVat = toFiniteNumber(row.inv_vatAmount ?? row.tthue);
+    const vatAmount = isVatInvoice && rawVat !== null ? Math.max(0, rawVat) : 0;
+
+    const rawTotal = toFiniteNumber(row.inv_TotalAmount ?? row.tgia);
+    const lineTotal =
+      rawTotal !== null
+        ? Math.max(0, rawTotal)
+        : Math.max(0, amountBeforeTax + vatAmount);
+
+    items.push({
+      line_no: items.length + 1,
+      item_code: pickTrimmedString(row.inv_itemCode, row.ma),
+      item_name: itemName,
+      unit: pickTrimmedString(row.inv_unitCode, row.dvtinh) || "Lần",
+      quantity,
+      unit_price: unitPrice,
+      vat_rate: vatRate,
+      amount_before_tax: amountBeforeTax,
+      vat_amount: vatAmount,
+      line_total: lineTotal,
+    });
+  }
+
+  return items;
+}
+
+function areInvoiceItemsEqual(
+  existing: InvoiceItemRow[],
+  incoming: NormalizedInvoiceItemInput[],
+): boolean {
+  if (existing.length !== incoming.length) return false;
+  const sortedExisting = [...existing].sort((a, b) => a.line_no - b.line_no);
+  for (let i = 0; i < sortedExisting.length; i++) {
+    const a = sortedExisting[i];
+    const b = incoming[i];
+    if (
+      a.line_no !== b.line_no ||
+      (a.item_code ?? null) !== (b.item_code ?? null) ||
+      a.item_name !== b.item_name ||
+      a.unit !== b.unit ||
+      Number(a.quantity) !== Number(b.quantity) ||
+      Number(a.unit_price) !== Number(b.unit_price) ||
+      a.vat_rate !== b.vat_rate ||
+      Number(a.amount_before_tax) !== Number(b.amount_before_tax) ||
+      Number(a.vat_amount) !== Number(b.vat_amount) ||
+      Number(a.line_total) !== Number(b.line_total)
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 async function loginMinvoice(
@@ -615,19 +808,287 @@ Deno.serve(async (req: Request) => {
       return { settings, baseUrl, token, branchCode, taxCode };
     };
 
+    const applyMinvoiceInfoToDb = async (
+      invoice: InvoiceRow,
+      invData: Record<string, unknown>,
+      forceUpdateTimestamp: boolean,
+    ) => {
+      const externalId =
+        pickTrimmedString(
+          invData.hoadon68_id,
+          invData.inv_invoiceAuth_id,
+          invData.id,
+        ) ?? invoice.external_invoice_id;
+      const officialSeries =
+        pickTrimmedString(invData.inv_invoiceSeries, invData.khieu) ??
+        invoice.invoice_series;
+      const officialNo =
+        padInvoiceNumber(invData.shdon ?? invData.inv_invoiceNumber) ??
+        invoice.invoice_number;
+      const nextInvoiceType = officialSeries.startsWith("1")
+        ? "1C"
+        : officialSeries.startsWith("2")
+          ? "2C"
+          : invoice.invoice_type;
+      const lookupCode =
+        pickTrimmedString(invData.sobaomat) ?? invoice.lookup_code;
+      const cqtCode = pickTrimmedString(invData.macqt) ?? invoice.cqt_code;
+      const rawTrangThai =
+        typeof invData.trang_thai === "number"
+          ? invData.trang_thai
+          : invoice.external_status_code;
+      const trangThaiHd =
+        typeof invData.trang_thai_hd === "number" ? invData.trang_thai_hd : 0;
+      const noteError = pickTrimmedString(invData.note_error);
+
+      let nextStatus = invoice.status;
+      if (trangThaiHd === 1) {
+        nextStatus = "Đã hủy";
+      } else if (typeof rawTrangThai === "number" && rawTrangThai >= 2) {
+        nextStatus = "Đã phát hành";
+      } else if (typeof rawTrangThai === "number" && rawTrangThai <= 1) {
+        nextStatus = "Chờ xuất";
+      }
+
+      const syncStatus = mapMinvoiceSyncStatus(
+        rawTrangThai,
+        trangThaiHd,
+        typeof invData.tthai === "string" ? invData.tthai : null,
+      );
+
+      // Sync editable buyer, payment, date, notes, totals, and line items from M-Invoice
+      const nextBuyerName =
+        pickTrimmedString(
+          invData.inv_buyerDisplayName,
+          invData.tnmua,
+          invData.inv_buyerLegalName,
+          invData.ten,
+        ) ?? invoice.buyer_name;
+      const nextBuyerCompany = pickTrimmedString(
+        invData.inv_buyerLegalName,
+        invData.ten,
+      );
+      const nextBuyerTaxCode = pickTrimmedString(
+        invData.inv_buyerTaxCode,
+        invData.mst,
+      );
+      const nextBuyerAddress = pickTrimmedString(
+        invData.inv_buyerAddressLine,
+        invData.dchi,
+      );
+      const nextBuyerEmail = pickTrimmedString(
+        invData.inv_buyerEmail,
+        invData.email,
+      );
+      const nextBuyerPhone = pickTrimmedString(
+        invData.buyerTel,
+        invData.sdtnmua,
+      );
+      const nextBuyerCccd = pickTrimmedString(
+        invData.buyerIdentityCard,
+        invData.cccdan,
+        invData.cccd,
+      );
+      const nextPaymentMethod = normalizeMinvoicePaymentMethod(
+        invData.inv_paymentMethodName,
+        invoice.payment_method,
+      );
+      const remoteNotes = pickTrimmedString(invData.ghi_chu);
+      const nextNotes = remoteNotes ?? invoice.notes;
+
+      const remoteIssuedYmd = extractDateYmdFromMinvoice(
+        invData.inv_invoiceIssuedDate,
+      );
+      const localIssuedYmd = formatVietnamDateYmd(invoice.issued_at);
+      const nextIssuedAt =
+        remoteIssuedYmd && remoteIssuedYmd !== localIssuedYmd
+          ? `${remoteIssuedYmd}T00:00:00+07:00`
+          : invoice.issued_at;
+
+      const isVatInvoice =
+        nextInvoiceType === "1C" || officialSeries.startsWith("1");
+      const parsedItems = parseMinvoiceDetailItems(invData, isVatInvoice);
+      const itemsChanged =
+        parsedItems.length > 0 &&
+        !areInvoiceItemsEqual(invoice.invoice_items ?? [], parsedItems);
+
+      const subtotalRaw = toFiniteNumber(
+        invData.inv_TotalAmountWithoutVat ?? invData.tgtcthue,
+      );
+      const vatRaw = toFiniteNumber(invData.inv_vatAmount ?? invData.tgtthue);
+      const totalRaw = toFiniteNumber(
+        invData.inv_TotalAmount ?? invData.tgtttbso,
+      );
+
+      const nextSubtotal =
+        subtotalRaw !== null
+          ? Math.max(0, subtotalRaw)
+          : itemsChanged
+            ? parsedItems.reduce((s, x) => s + x.amount_before_tax, 0)
+            : Number(invoice.subtotal);
+      const nextVatAmount =
+        vatRaw !== null
+          ? Math.max(0, vatRaw)
+          : itemsChanged
+            ? parsedItems.reduce((s, x) => s + x.vat_amount, 0)
+            : Number(invoice.vat_amount);
+      const nextTotalAmount =
+        totalRaw !== null
+          ? Math.max(0, totalRaw)
+          : itemsChanged
+            ? parsedItems.reduce((s, x) => s + x.line_total, 0)
+            : Number(invoice.total_amount);
+
+      const statusChanged =
+        nextStatus !== invoice.status ||
+        officialNo !== invoice.invoice_number ||
+        lookupCode !== invoice.lookup_code ||
+        cqtCode !== invoice.cqt_code ||
+        syncStatus !== invoice.provider_sync_status ||
+        rawTrangThai !== invoice.external_status_code ||
+        noteError !== (invoice.external_last_error ?? null) ||
+        externalId !== invoice.external_invoice_id;
+
+      const headerContentChanged =
+        officialSeries !== invoice.invoice_series ||
+        nextInvoiceType !== invoice.invoice_type ||
+        nextIssuedAt !== invoice.issued_at ||
+        nextBuyerName !== invoice.buyer_name ||
+        (nextBuyerCompany ?? null) !== (invoice.buyer_company ?? null) ||
+        (nextBuyerTaxCode ?? null) !== (invoice.buyer_tax_code ?? null) ||
+        (nextBuyerAddress ?? null) !== (invoice.buyer_address ?? null) ||
+        (nextBuyerEmail ?? null) !== (invoice.buyer_email ?? null) ||
+        (nextBuyerPhone ?? null) !== (invoice.buyer_phone ?? null) ||
+        (nextBuyerCccd ?? null) !== (invoice.buyer_cccd ?? null) ||
+        nextPaymentMethod !== invoice.payment_method ||
+        (nextNotes ?? null) !== (invoice.notes ?? null) ||
+        Number(nextSubtotal) !== Number(invoice.subtotal) ||
+        Number(nextVatAmount) !== Number(invoice.vat_amount) ||
+        Number(nextTotalAmount) !== Number(invoice.total_amount);
+
+      const contentChanged = headerContentChanged || itemsChanged;
+      const hasAnyChange = statusChanged || contentChanged;
+
+      let updatedInvoice: Record<string, unknown> | null = null;
+
+      if (hasAnyChange || forceUpdateTimestamp) {
+        const { data: updData, error: updErr } = await adminClient
+          .from("invoices")
+          .update({
+            invoice_type: nextInvoiceType,
+            invoice_series: officialSeries,
+            invoice_number: officialNo,
+            issued_at: nextIssuedAt,
+            lookup_code: lookupCode,
+            cqt_code: cqtCode,
+            status: nextStatus,
+            buyer_name: nextBuyerName,
+            buyer_company: nextBuyerCompany,
+            buyer_tax_code: nextBuyerTaxCode,
+            buyer_address: nextBuyerAddress,
+            buyer_email: nextBuyerEmail,
+            buyer_phone: nextBuyerPhone,
+            buyer_cccd: nextBuyerCccd,
+            payment_method: nextPaymentMethod,
+            notes: nextNotes,
+            subtotal: nextSubtotal,
+            vat_amount: nextVatAmount,
+            total_amount: nextTotalAmount,
+            provider_sync_status: syncStatus,
+            external_invoice_id: externalId,
+            external_status_code: rawTrangThai,
+            external_synced_at: new Date().toISOString(),
+            external_last_error: noteError,
+          })
+          .eq("id", invoice.id)
+          .eq("clinic_id", clinicId)
+          .select("*")
+          .single();
+
+        if (updErr) {
+          throw new Error(
+            `Không thể cập nhật hóa đơn #${invoice.id} từ M-Invoice: ${updErr.message}`,
+          );
+        }
+        updatedInvoice = updData as Record<string, unknown>;
+
+        if (itemsChanged) {
+          const { error: delErr } = await adminClient
+            .from("invoice_items")
+            .delete()
+            .eq("invoice_id", invoice.id)
+            .eq("clinic_id", clinicId);
+          if (delErr) {
+            throw new Error(
+              `Không thể làm mới chi tiết dòng hóa đơn #${invoice.id}: ${delErr.message}`,
+            );
+          }
+
+          const itemOwnerId = invoice.user_id || user.id;
+          const { error: insErr } = await adminClient
+            .from("invoice_items")
+            .insert(
+              parsedItems.map((item) => ({
+                clinic_id: invoice.clinic_id,
+                user_id: itemOwnerId,
+                invoice_id: invoice.id,
+                line_no: item.line_no,
+                item_code: item.item_code,
+                item_name: item.item_name,
+                unit: item.unit,
+                quantity: item.quantity,
+                unit_price: item.unit_price,
+                vat_rate: item.vat_rate,
+                amount_before_tax: item.amount_before_tax,
+                vat_amount: item.vat_amount,
+                line_total: item.line_total,
+              })),
+            );
+          if (insErr) {
+            throw new Error(
+              `Không thể lưu chi tiết dòng hóa đơn đồng bộ từ M-Invoice: ${insErr.message}`,
+            );
+          }
+        }
+
+        if (forceUpdateTimestamp) {
+          const { data: fullUpdated } = await adminClient
+            .from("invoices")
+            .select("*, invoice_items(*)")
+            .eq("id", invoice.id)
+            .eq("clinic_id", clinicId)
+            .single();
+          if (fullUpdated) {
+            updatedInvoice = fullUpdated as Record<string, unknown>;
+          }
+        }
+      }
+
+      return {
+        updatedInvoice,
+        hasAnyChange,
+        statusChanged,
+        contentChanged,
+        itemsChanged,
+        syncStatus,
+        cqtCode,
+        newlyIssued:
+          invoice.status !== "Đã phát hành" && nextStatus === "Đã phát hành",
+        newlyCqt: !invoice.cqt_code && Boolean(cqtCode),
+      };
+    };
+
     // ---------------------------------------------------------
     // 2B. BATCH AUTO-SYNC PENDING M-INVOICE INVOICES
     // ---------------------------------------------------------
     if (action === "sync_pending_batch") {
+      const includeAllRecent = body.includeAllRecent === true;
       const { data: rawRows, error: listErr } = await adminClient
         .from("invoices")
-        .select(
-          "id, invoice_number, invoice_series, status, lookup_code, cqt_code, provider_sync_status, external_invoice_id, external_key_api, external_status_code, external_last_error",
-        )
+        .select("*, invoice_items(*)")
         .eq("clinic_id", clinicId)
         .eq("provider", "minvoice")
         .not("external_invoice_id", "is", null)
-        .neq("status", "Đã hủy")
         .order("id", { ascending: false })
         .limit(40);
 
@@ -635,14 +1096,23 @@ Deno.serve(async (req: Request) => {
         throw new Error(listErr.message || "Không thể tải danh sách hóa đơn chờ đồng bộ.");
       }
 
-      const candidates = (rawRows ?? [])
-        .filter((row) => {
-          if (row.status === "Chờ xuất") return true;
-          if (!row.cqt_code) return true;
-          if (row.external_status_code !== null && row.external_status_code !== 4) return true;
-          return false;
-        })
-        .slice(0, 25);
+      const typedRows = (rawRows ?? []) as unknown as InvoiceRow[];
+      const candidates = (
+        includeAllRecent
+          ? typedRows
+          : typedRows.filter((row) => {
+              if (row.status === "Đã hủy") return false;
+              if (row.status === "Chờ xuất") return true;
+              if (!row.cqt_code) return true;
+              if (
+                row.external_status_code !== null &&
+                row.external_status_code !== 4
+              ) {
+                return true;
+              }
+              return false;
+            })
+      ).slice(0, 25);
 
       if (candidates.length === 0) {
         return jsonResponse({
@@ -651,6 +1121,7 @@ Deno.serve(async (req: Request) => {
           updatedCount: 0,
           newlyIssuedCount: 0,
           newlyCqtCount: 0,
+          contentUpdatedCount: 0,
           message: "Tất cả hóa đơn M-Invoice đều đã đồng bộ đầy đủ.",
         });
       }
@@ -660,8 +1131,9 @@ Deno.serve(async (req: Request) => {
       let updatedCount = 0;
       let newlyIssuedCount = 0;
       let newlyCqtCount = 0;
+      let contentUpdatedCount = 0;
 
-      const syncOne = async (row: (typeof candidates)[number]) => {
+      const syncOne = async (row: InvoiceRow) => {
         try {
           const query = row.external_invoice_id
             ? `id=${encodeURIComponent(row.external_invoice_id)}`
@@ -684,85 +1156,12 @@ Deno.serve(async (req: Request) => {
 
           checkedCount += 1;
           const invData = extractInvoiceDataFromResponse(parsed) ?? {};
-          const externalId =
-            (typeof invData.hoadon68_id === "string" && invData.hoadon68_id) ||
-            (typeof invData.inv_invoiceAuth_id === "string" &&
-              invData.inv_invoiceAuth_id) ||
-            (typeof invData.id === "string" && invData.id) ||
-            row.external_invoice_id;
-          const officialNo =
-            padInvoiceNumber(invData.shdon ?? invData.inv_invoiceNumber) ??
-            row.invoice_number;
-          const lookupCode =
-            (typeof invData.sobaomat === "string" && invData.sobaomat.trim()) ||
-            row.lookup_code;
-          const cqtCode =
-            (typeof invData.macqt === "string" && invData.macqt.trim()) ||
-            row.cqt_code;
-          const rawTrangThai =
-            typeof invData.trang_thai === "number"
-              ? invData.trang_thai
-              : cqtCode
-                ? 4
-                : row.external_status_code;
-          const trangThaiHd =
-            typeof invData.trang_thai_hd === "number" ? invData.trang_thai_hd : 0;
-          const noteError =
-            typeof invData.note_error === "string" && invData.note_error.trim()
-              ? invData.note_error.trim()
-              : null;
-
-          let nextStatus = row.status;
-          if (trangThaiHd === 1) nextStatus = "Đã hủy";
-          else if (
-            Boolean(cqtCode) ||
-            (typeof rawTrangThai === "number" && rawTrangThai >= 2)
-          ) {
-            nextStatus = "Đã phát hành";
-          }
-
-          const syncStatus = mapMinvoiceSyncStatus(
-            rawTrangThai,
-            trangThaiHd,
-            typeof invData.tthai === "string" ? invData.tthai : null,
-          );
-
-          const hasChanged =
-            nextStatus !== row.status ||
-            officialNo !== row.invoice_number ||
-            lookupCode !== row.lookup_code ||
-            cqtCode !== row.cqt_code ||
-            syncStatus !== row.provider_sync_status ||
-            rawTrangThai !== row.external_status_code ||
-            noteError !== row.external_last_error ||
-            externalId !== row.external_invoice_id;
-
-          if (hasChanged) {
-            const { error: updErr } = await adminClient
-              .from("invoices")
-              .update({
-                invoice_number: officialNo,
-                lookup_code: lookupCode,
-                cqt_code: cqtCode,
-                status: nextStatus,
-                provider_sync_status: syncStatus,
-                external_invoice_id: externalId,
-                external_status_code: rawTrangThai,
-                external_synced_at: new Date().toISOString(),
-                external_last_error: noteError,
-              })
-              .eq("id", row.id)
-              .eq("clinic_id", clinicId);
-
-            if (!updErr) {
-              updatedCount += 1;
-              if (row.status !== "Đã phát hành" && nextStatus === "Đã phát hành") {
-                newlyIssuedCount += 1;
-              }
-              if (!row.cqt_code && Boolean(cqtCode)) {
-                newlyCqtCount += 1;
-              }
-            }
+          const syncRes = await applyMinvoiceInfoToDb(row, invData, false);
+          if (syncRes.hasAnyChange) {
+            updatedCount += 1;
+            if (syncRes.newlyIssued) newlyIssuedCount += 1;
+            if (syncRes.newlyCqt) newlyCqtCount += 1;
+            if (syncRes.contentChanged) contentUpdatedCount += 1;
           }
         } catch {
           // Skip individual invoice error so batch continues
@@ -776,12 +1175,14 @@ Deno.serve(async (req: Request) => {
 
       const msg =
         newlyIssuedCount > 0
-          ? `Đã đồng bộ ${checkedCount} hóa đơn — ${newlyIssuedCount} hóa đơn đã ký số & phát hành!`
-          : newlyCqtCount > 0
-            ? `Đã đồng bộ ${checkedCount} hóa đơn — cập nhật mã CQT cho ${newlyCqtCount} hóa đơn.`
-            : updatedCount > 0
-              ? `Đã cập nhật trạng thái cho ${updatedCount}/${checkedCount} hóa đơn từ M-Invoice.`
-              : `Đã kiểm tra ${checkedCount} hóa đơn — chưa có thay đổi mới từ M-Invoice.`;
+          ? `Đã đồng bộ ${checkedCount} hóa đơn — ${newlyIssuedCount} hóa đơn đã ký số & phát hành${contentUpdatedCount > 0 ? ` (${contentUpdatedCount} hóa đơn cập nhật nội dung)` : ""}!`
+          : contentUpdatedCount > 0
+            ? `Đã đồng bộ ${checkedCount} hóa đơn — cập nhật nội dung & chi tiết cho ${contentUpdatedCount} hóa đơn từ M-Invoice.`
+            : newlyCqtCount > 0
+              ? `Đã đồng bộ ${checkedCount} hóa đơn — cập nhật mã CQT cho ${newlyCqtCount} hóa đơn.`
+              : updatedCount > 0
+                ? `Đã cập nhật trạng thái cho ${updatedCount}/${checkedCount} hóa đơn từ M-Invoice.`
+                : `Đã kiểm tra ${checkedCount} hóa đơn — chưa có thay đổi mới từ M-Invoice.`;
 
       return jsonResponse({
         ok: true,
@@ -789,6 +1190,7 @@ Deno.serve(async (req: Request) => {
         updatedCount,
         newlyIssuedCount,
         newlyCqtCount,
+        contentUpdatedCount,
         message: msg,
       });
     }
@@ -1116,66 +1518,22 @@ Deno.serve(async (req: Request) => {
       }
 
       const invData = extractInvoiceDataFromResponse(parsed) ?? {};
-      const externalId =
-        (typeof invData.hoadon68_id === "string" && invData.hoadon68_id) ||
-        (typeof invData.inv_invoiceAuth_id === "string" &&
-          invData.inv_invoiceAuth_id) ||
-        (typeof invData.id === "string" && invData.id) ||
-        invoice.external_invoice_id;
-      const officialNo =
-        padInvoiceNumber(invData.shdon ?? invData.inv_invoiceNumber) ??
-        invoice.invoice_number;
-      const lookupCode =
-        (typeof invData.sobaomat === "string" && invData.sobaomat.trim()) ||
-        invoice.lookup_code;
-      const cqtCode =
-        (typeof invData.macqt === "string" && invData.macqt.trim()) ||
-        invoice.cqt_code;
-      const trangThai =
-        typeof invData.trang_thai === "number"
-          ? invData.trang_thai
-          : invoice.external_status_code;
-      const trangThaiHd =
-        typeof invData.trang_thai_hd === "number" ? invData.trang_thai_hd : 0;
-      const noteError =
-        typeof invData.note_error === "string" && invData.note_error.trim()
-          ? invData.note_error.trim()
-          : null;
+      const syncRes = await applyMinvoiceInfoToDb(invoice, invData, true);
 
-      let nextStatus = invoice.status;
-      if (trangThaiHd === 1) nextStatus = "Đã hủy";
-      else if (typeof trangThai === "number" && trangThai >= 2) {
-        nextStatus = "Đã phát hành";
+      const detailParts: string[] = [syncRes.syncStatus];
+      if (syncRes.contentChanged) {
+        detailParts.push("đã cập nhật nội dung & chi tiết hóa đơn");
       }
-
-      const syncStatus = mapMinvoiceSyncStatus(
-        trangThai,
-        trangThaiHd,
-        typeof invData.tthai === "string" ? invData.tthai : null,
-      );
-
-      const { data: updated } = await adminClient
-        .from("invoices")
-        .update({
-          invoice_number: officialNo,
-          lookup_code: lookupCode,
-          cqt_code: cqtCode,
-          status: nextStatus,
-          provider_sync_status: syncStatus,
-          external_invoice_id: externalId,
-          external_status_code: trangThai,
-          external_synced_at: new Date().toISOString(),
-          external_last_error: noteError,
-        })
-        .eq("id", invoice.id)
-        .eq("clinic_id", clinicId)
-        .select("*")
-        .single();
+      if (syncRes.cqtCode) {
+        detailParts.push(`Mã CQT: ${syncRes.cqtCode}`);
+      }
 
       return jsonResponse({
         ok: true,
-        invoice: updated,
-        message: `Đã đồng bộ trạng thái M-Invoice: ${syncStatus}${cqtCode ? ` • Mã CQT: ${cqtCode}` : ""}.`,
+        invoice: syncRes.updatedInvoice,
+        contentUpdated: syncRes.contentChanged,
+        itemsUpdated: syncRes.itemsChanged,
+        message: `Đã đồng bộ từ M-Invoice: ${detailParts.join(" • ")}.`,
       });
     }
 
