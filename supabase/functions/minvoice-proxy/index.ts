@@ -9,7 +9,32 @@ const CORS_HEADERS: Record<string, string> = {
 };
 
 const MINVOICE_SANDBOX_URL = "https://0106026495-999.minvoice.site";
+const MINVOICE_SANDBOX_PORTAL_URL = "https://staging.minvoice.com.vn/#/";
 const MINVOICE_SANDBOX_TAX_CODE = "0106026495-999";
+
+function maskSecret(raw: string | null | undefined, keepStart = 2, keepEnd = 2): string {
+  const s = (raw ?? "").trim();
+  if (!s) return "";
+  if (s.length <= keepStart + keepEnd) return "••••••";
+  return `${s.slice(0, keepStart)}${"•".repeat(Math.min(8, Math.max(4, s.length - keepStart - keepEnd)))}${s.slice(-keepEnd)}`;
+}
+
+function maskUrlHost(raw: string | null | undefined): string {
+  const s = (raw ?? "").trim();
+  if (!s) return "";
+  try {
+    const u = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`);
+    const parts = u.hostname.split(".");
+    if (parts.length >= 2) {
+      const sub = parts[0];
+      const rest = parts.slice(1).join(".");
+      return `${u.protocol}//${maskSecret(sub, 3, 2)}.${rest}`;
+    }
+    return `${u.protocol}//${maskSecret(u.hostname, 3, 2)}`;
+  } catch {
+    return maskSecret(s, 4, 4);
+  }
+}
 
 interface ClinicInvoiceSettingsRow {
   id: number;
@@ -653,14 +678,97 @@ Deno.serve(async (req: Request) => {
       return data as unknown as ClinicInvoiceSettingsRow;
     };
 
-    const loadSavedPassword = async (): Promise<string> => {
-      const { data, error } = await adminClient.rpc("_srv_get_einvoice_password", {
+    interface VaultEnvConfig {
+      env: "sandbox" | "production";
+      api_url: string;
+      username: string;
+      branch_code: string;
+      issue_mode: string;
+      invoice_type: string;
+      invoice_series: string;
+      has_password: boolean;
+      has_credentials: boolean;
+    }
+
+    const loadEnvConfig = async (
+      env: "sandbox" | "production" | null = null,
+    ): Promise<VaultEnvConfig> => {
+      const { data, error } = await adminClient.rpc("_srv_get_einvoice_env_config", {
         p_clinic_id: clinicId,
+        p_env: env,
+      });
+      if (error) {
+        throw new Error("Không thể đọc cấu hình API đã mã hóa trên server.");
+      }
+      const cfg = (data ?? {}) as Record<string, unknown>;
+      return {
+        env: cfg.env === "sandbox" ? "sandbox" : "production",
+        api_url: typeof cfg.api_url === "string" ? cfg.api_url.trim() : "",
+        username: typeof cfg.username === "string" ? cfg.username.trim() : "",
+        branch_code:
+          typeof cfg.branch_code === "string" && cfg.branch_code.trim()
+            ? cfg.branch_code.trim()
+            : "VP",
+        issue_mode: cfg.issue_mode === "save_sign" ? "save_sign" : "save_draft",
+        invoice_type: cfg.invoice_type === "2C" ? "2C" : "1C",
+        invoice_series:
+          typeof cfg.invoice_series === "string" ? cfg.invoice_series.trim().toUpperCase() : "",
+        has_password: cfg.has_password === true,
+        has_credentials: cfg.has_credentials === true,
+      };
+    };
+
+    const loadEnvPassword = async (
+      env: "sandbox" | "production" | null = null,
+    ): Promise<string> => {
+      const { data, error } = await adminClient.rpc("_srv_get_einvoice_env_password", {
+        p_clinic_id: clinicId,
+        p_env: env,
       });
       if (error) {
         throw new Error("Không thể đọc mật khẩu API đã lưu trên server.");
       }
       return typeof data === "string" ? data : "";
+    };
+
+    const toMaskedEnvSummary = (cfg: VaultEnvConfig) => ({
+      apiUrlMasked: maskUrlHost(cfg.api_url),
+      usernameMasked: maskSecret(cfg.username, 3, 2),
+      branchCodeMasked: cfg.branch_code ? maskSecret(cfg.branch_code, 1, 0) : "",
+      issueMode: cfg.issue_mode,
+      invoiceType: cfg.invoice_type,
+      invoiceSeriesMasked: maskSecret(cfg.invoice_series, 2, 1),
+      hasPassword: cfg.has_password,
+      hasCredentials: cfg.has_credentials,
+    });
+
+    const toUnlockedEnvPayload = (cfg: VaultEnvConfig) => ({
+      apiUrl: cfg.api_url,
+      username: cfg.username,
+      branchCode: cfg.branch_code,
+      issueMode: cfg.issue_mode,
+      invoiceType: cfg.invoice_type,
+      invoiceSeries: cfg.invoice_series,
+      hasPassword: cfg.has_password,
+      hasCredentials: cfg.has_credentials,
+    });
+
+    const verifyManagerPassword = async (managerPassword: string): Promise<boolean> => {
+      const email = (user.email ?? "").trim();
+      if (!email || !managerPassword) return false;
+      const apiKey = Deno.env.get("SUPABASE_ANON_KEY") || serviceRoleKey;
+      const res = await fetch(
+        `${supabaseUrl}/auth/v1/token?grant_type=password`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: apiKey,
+          },
+          body: JSON.stringify({ email, password: managerPassword }),
+        },
+      );
+      return res.ok;
     };
 
     const loadClinicInvoice = async (invoiceId: number): Promise<InvoiceRow> => {
@@ -677,7 +785,154 @@ Deno.serve(async (req: Request) => {
     };
 
     // ---------------------------------------------------------
-    // 1. SAVE CREDENTIALS (Manager only)
+    // 0. GET / SAVE ENCRYPTED VAULT CONFIG (SEPARATE SANDBOX & PROD)
+    // ---------------------------------------------------------
+    if (action === "get_vault_config") {
+      if (!isManager) {
+        return jsonResponse(
+          { ok: false, error: "Chỉ tài khoản Quản lý mới có quyền xem cấu hình HĐĐT." },
+          403,
+        );
+      }
+      const [sandboxCfg, prodCfg] = await Promise.all([
+        loadEnvConfig("sandbox"),
+        loadEnvConfig("production"),
+      ]);
+      const managerPassword =
+        typeof body.managerPassword === "string" ? body.managerPassword : "";
+
+      if (managerPassword) {
+        const verified = await verifyManagerPassword(managerPassword);
+        if (!verified) {
+          return jsonResponse(
+            { ok: false, error: "Mật khẩu đăng nhập Quản lý không chính xác." },
+            403,
+          );
+        }
+        return jsonResponse({
+          ok: true,
+          unlocked: true,
+          sandbox: toUnlockedEnvPayload(sandboxCfg),
+          production: toUnlockedEnvPayload(prodCfg),
+        });
+      }
+
+      return jsonResponse({
+        ok: true,
+        unlocked: false,
+        sandbox: toMaskedEnvSummary(sandboxCfg),
+        production: toMaskedEnvSummary(prodCfg),
+      });
+    }
+
+    if (action === "save_vault_config") {
+      if (!isManager) {
+        return jsonResponse(
+          { ok: false, error: "Chỉ tài khoản Quản lý mới có quyền lưu cấu hình bảo mật HĐĐT." },
+          403,
+        );
+      }
+      const provider =
+        typeof body.provider === "string" && body.provider.trim()
+          ? body.provider.trim()
+          : "minvoice";
+
+      const saveOneEnv = async (
+        envName: "sandbox" | "production",
+        rawEnvObj: unknown,
+      ) => {
+        if (!rawEnvObj || typeof rawEnvObj !== "object") return;
+        const envObj = rawEnvObj as Record<string, unknown>;
+        const rawApiUrl = typeof envObj.apiUrl === "string" ? envObj.apiUrl.trim() : "";
+        const normalizedApiUrl = rawApiUrl
+          ? /^https?:\/\//i.test(rawApiUrl)
+            ? rawApiUrl.replace(/\/+$/, "")
+            : `https://${rawApiUrl.replace(/\/+$/, "")}`
+          : "";
+        if (normalizedApiUrl) {
+          resolveBaseUrl(normalizedApiUrl, envName === "sandbox", null);
+        }
+
+        const username = typeof envObj.username === "string" ? envObj.username.trim() : "";
+        const branchCode =
+          typeof envObj.branchCode === "string" && envObj.branchCode.trim()
+            ? envObj.branchCode.trim().toUpperCase()
+            : "VP";
+        const issueMode =
+          envObj.issueMode === "save_sign" ? "save_sign" : "save_draft";
+        const invoiceType = envObj.invoiceType === "2C" ? "2C" : "1C";
+        const invoiceSeries =
+          typeof envObj.invoiceSeries === "string"
+            ? envObj.invoiceSeries.trim().toUpperCase()
+            : "";
+        const password = typeof envObj.password === "string" ? envObj.password.trim() : "";
+        const clearPassword = envObj.clearPassword === true;
+
+        const { error: envErr } = await adminClient.rpc("_srv_set_einvoice_env_config", {
+          p_clinic_id: clinicId,
+          p_env: envName,
+          p_provider: provider,
+          p_api_url: normalizedApiUrl,
+          p_username: username,
+          p_branch_code: branchCode,
+          p_issue_mode: issueMode,
+          p_invoice_type: invoiceType,
+          p_invoice_series: invoiceSeries,
+          p_password: password || null,
+          p_clear_password: clearPassword,
+          p_updated_by: user.id,
+        });
+        if (envErr) {
+          throw new Error(
+            envErr.message ||
+              `Không thể mã hóa và lưu cấu hình môi trường ${envName === "sandbox" ? "Test" : "Thật"}.`,
+          );
+        }
+      };
+
+      await saveOneEnv("sandbox", body.sandbox);
+      await saveOneEnv("production", body.production);
+
+      const { error: syncErr } = await adminClient.rpc("_srv_sync_active_einvoice_flags", {
+        p_clinic_id: clinicId,
+      });
+      if (syncErr) {
+        throw new Error(syncErr.message || "Không thể đồng bộ trạng thái môi trường đang hoạt động.");
+      }
+
+      const [sandboxCfg, prodCfg] = await Promise.all([
+        loadEnvConfig("sandbox"),
+        loadEnvConfig("production"),
+      ]);
+
+      return jsonResponse({
+        ok: true,
+        sandbox: toMaskedEnvSummary(sandboxCfg),
+        production: toMaskedEnvSummary(prodCfg),
+        sandboxUnlocked: toUnlockedEnvPayload(sandboxCfg),
+        productionUnlocked: toUnlockedEnvPayload(prodCfg),
+        message:
+          "Đã mã hóa riêng biệt cấu hình Môi trường Test và Môi trường Thật vào Supabase Vault.",
+      });
+    }
+
+    if (action === "get_portal_url") {
+      const settings = await loadClinicSettings();
+      if (settings.provider_is_sandbox) {
+        return jsonResponse({ ok: true, portalUrl: MINVOICE_SANDBOX_PORTAL_URL });
+      }
+      const cfg = await loadEnvConfig("production");
+      const cleanTax = (settings.seller_tax_code ?? "").replace(/[^0-9-]/g, "");
+      const portalUrl = cfg.api_url
+        ? (/^https?:\/\//i.test(cfg.api_url) ? cfg.api_url : `https://${cfg.api_url}`)
+        : cleanTax
+          ? `https://${cleanTax}.minvoice.app`
+          : "https://minvoice.vn";
+      return jsonResponse({ ok: true, portalUrl });
+    }
+
+    // ---------------------------------------------------------
+    // 1. SAVE CREDENTIALS (Legacy single-password endpoint, Manager only)
     // ---------------------------------------------------------
     if (action === "save_credentials") {
       if (!isManager) {
@@ -686,13 +941,31 @@ Deno.serve(async (req: Request) => {
           403,
         );
       }
+      const settings = await loadClinicSettings();
+      const targetEnv: "sandbox" | "production" =
+        body.env === "sandbox"
+          ? "sandbox"
+          : body.env === "production"
+            ? "production"
+            : settings.provider_is_sandbox
+              ? "sandbox"
+              : "production";
+      const curCfg = await loadEnvConfig(targetEnv);
       const password = typeof body.password === "string" ? body.password : "";
       const clear = body.clear === true;
 
-      const { error } = await adminClient.rpc("_srv_set_einvoice_password", {
+      const { error } = await adminClient.rpc("_srv_set_einvoice_env_config", {
         p_clinic_id: clinicId,
+        p_env: targetEnv,
         p_provider: "minvoice",
-        p_password: clear ? "" : password,
+        p_api_url: curCfg.api_url,
+        p_username: curCfg.username,
+        p_branch_code: curCfg.branch_code,
+        p_issue_mode: curCfg.issue_mode,
+        p_invoice_type: curCfg.invoice_type,
+        p_invoice_series: curCfg.invoice_series,
+        p_password: clear ? null : password,
+        p_clear_password: clear,
         p_updated_by: user.id,
       });
       if (error) {
@@ -709,7 +982,7 @@ Deno.serve(async (req: Request) => {
     }
 
     // ---------------------------------------------------------
-    // 2. TEST CONNECTION & LOAD SERIES (Manager only)
+    // 2. TEST CONNECTION & LOAD SERIES (Manager only, per-env)
     // ---------------------------------------------------------
     if (action === "test_connection") {
       if (!isManager) {
@@ -724,8 +997,13 @@ Deno.serve(async (req: Request) => {
         typeof body.isSandbox === "boolean"
           ? body.isSandbox
           : settings.provider_is_sandbox;
+      const targetEnv: "sandbox" | "production" = isSandbox ? "sandbox" : "production";
+      const savedCfg = await loadEnvConfig(targetEnv);
+
       const customApiUrl =
-        typeof body.apiUrl === "string" ? body.apiUrl : settings.provider_api_url;
+        typeof body.apiUrl === "string" && body.apiUrl.trim()
+          ? body.apiUrl.trim()
+          : savedCfg.api_url;
       const taxCode =
         typeof body.taxCode === "string" && body.taxCode.trim()
           ? body.taxCode.trim()
@@ -733,22 +1011,22 @@ Deno.serve(async (req: Request) => {
       const username =
         typeof body.username === "string" && body.username.trim()
           ? body.username.trim()
-          : (settings.provider_username ?? "").trim();
+          : savedCfg.username;
       const branchCode =
         typeof body.branchCode === "string" && body.branchCode.trim()
           ? body.branchCode.trim()
-          : settings.provider_branch_code || "VP";
+          : savedCfg.branch_code || "VP";
 
       let password = typeof body.password === "string" ? body.password : "";
       if (!password) {
-        password = await loadSavedPassword();
+        password = await loadEnvPassword(targetEnv);
       }
 
       if (!username || !password) {
         return jsonResponse(
           {
             ok: false,
-            error: "Vui lòng nhập đầy đủ Tên đăng nhập và Mật khẩu API M-Invoice.",
+            error: `Vui lòng nhập đầy đủ Tên đăng nhập và Mật khẩu API M-Invoice (${isSandbox ? "Môi trường Test" : "Môi trường Thật"}).`,
           },
           400,
         );
@@ -774,30 +1052,34 @@ Deno.serve(async (req: Request) => {
           invoiceForm: s.invoiceForm ?? "",
           invoiceTypeName: s.invoiceTypeName ?? "",
         })),
-        message: `Kết nối M-Invoice thành công (${baseUrl}) — tìm thấy ${series.length} ký hiệu hóa đơn.`,
+        message: `Kết nối M-Invoice ${isSandbox ? "Test (Sandbox)" : "Thật (Production)"} thành công (${maskUrlHost(baseUrl)}) — tìm thấy ${series.length} ký hiệu hóa đơn.`,
       });
     }
 
     // ---------------------------------------------------------
-    // Shared M-Invoice context loader for invoice operations
+    // Shared M-Invoice context loader for invoice operations (uses active env)
     // ---------------------------------------------------------
     const getMinvoiceSession = async () => {
       const settings = await loadClinicSettings();
       if (settings.provider !== "minvoice") {
         throw new Error(
-          "Phòng khám hiện chưa chọn nhà cung cấp M-Invoice 2.0 trong Cài đặt phòng khám.",
+          "Phòng khám hiện chưa chọn nhà cung cấp M-Invoice 2.0 trong Cấu hình HĐĐT.",
         );
       }
-      const username = (settings.provider_username ?? "").trim();
-      const password = await loadSavedPassword();
+      const activeEnv: "sandbox" | "production" = settings.provider_is_sandbox
+        ? "sandbox"
+        : "production";
+      const savedCfg = await loadEnvConfig(activeEnv);
+      const username = savedCfg.username;
+      const password = await loadEnvPassword(activeEnv);
       if (!username || !password) {
         throw new Error(
-          "Chưa cấu hình đầy đủ tài khoản & mật khẩu API M-Invoice trong Cài đặt phòng khám.",
+          `Chưa cấu hình đầy đủ tài khoản & mật khẩu API M-Invoice cho ${settings.provider_is_sandbox ? "Môi trường Test (Sandbox)" : "Môi trường Thật (Production)"} trong Cấu hình HĐĐT.`,
         );
       }
-      const branchCode = settings.provider_branch_code || "VP";
+      const branchCode = savedCfg.branch_code || "VP";
       const baseUrl = resolveBaseUrl(
-        settings.provider_api_url,
+        savedCfg.api_url,
         settings.provider_is_sandbox,
         settings.seller_tax_code,
       );

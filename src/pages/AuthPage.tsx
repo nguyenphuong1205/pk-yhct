@@ -626,7 +626,7 @@ export function AuthPage({ onPasswordResetSuccess }: AuthPageProps) {
                             onChange={(e) => setRememberMeState(e.target.checked)}
                             className="h-4 w-4 rounded border-stone-300 text-emerald-700 focus:ring-emerald-600"
                           />
-                          <span>Ghi nhớ đăng nhập</span>
+                          <span>Ghi nhớ đăng nhập (lưu phiên 7 ngày)</span>
                         </label>
 
                       </div>

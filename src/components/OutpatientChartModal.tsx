@@ -592,7 +592,7 @@ export function OutpatientChartModal({
   onSaved,
   onNotify,
 }: OutpatientChartModalProps) {
-  const { user, clinic, profile } = useAuth()
+  const { user, clinic, profile, permissions } = useAuth()
   const doctorSignatures = useDoctorSignatures(clinic?.id)
   const [activeTab, setActiveTab] = useState<EditorTab>('part1')
   const [chartNumber, setChartNumber] = useState('')
@@ -711,6 +711,13 @@ export function OutpatientChartModal({
 
   const handleSave = async () => {
     if (!user) return
+    if (!permissions.canEditClinical) {
+      onNotify(
+        `Vai trò ${permissions.role} chỉ có quyền xem, không được chỉnh sửa Bệnh án ngoại trú.`,
+        'error'
+      )
+      return
+    }
     setSaving(true)
     try {
       const admissionIso = formData.admission_time
@@ -822,15 +829,21 @@ export function OutpatientChartModal({
               <Printer className="h-3.5 w-3.5" />
               In Phiếu điều trị
             </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void handleSave()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
-            >
-              <Save className="h-3.5 w-3.5" />
-              {saving ? 'Đang lưu...' : 'Lưu'}
-            </button>
+            {permissions.canEditClinical ? (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSave()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {saving ? 'Đang lưu...' : 'Lưu'}
+              </button>
+            ) : (
+              <span className="inline-flex items-center rounded-xl bg-stone-100 px-3 py-1.5 text-xs font-semibold text-stone-600">
+                Chỉ xem ({permissions.role})
+              </span>
+            )}
             {!inline && onClose && (
               <button
                 type="button"
@@ -1584,7 +1597,7 @@ export function OutpatientChartModal({
                         />
                       </div>
                       <p className="text-xs font-bold text-stone-800">
-                        Y/Bác sĩ điều trị
+                        Bác sĩ điều trị
                       </p>
                       <p className="mt-0.5 text-[11px] italic text-stone-400">(Ký, ghi rõ họ tên)</p>
                       <div className="my-2 flex h-14 w-full items-center justify-center">
@@ -2149,7 +2162,7 @@ export function OutpatientChartModal({
                         />
                       </div>
                       <p className="text-xs font-bold text-stone-800">
-                        Y/Bác sĩ điều trị
+                        Bác sĩ điều trị
                       </p>
                       <p className="mt-0.5 text-[11px] italic text-stone-400">(Ký, ghi rõ họ tên)</p>
                       <div className="my-2 flex h-14 w-full items-center justify-center">
@@ -2434,7 +2447,7 @@ export function OutpatientChartModal({
                         />
                       </div>
                       <p className="text-xs font-bold text-stone-800">
-                        Y/Bác sĩ điều trị
+                        Bác sĩ điều trị
                       </p>
                       <p className="mt-0.5 text-[11px] italic text-stone-400">(Ký, ghi rõ họ tên)</p>
                       <div className="my-2 flex h-14 w-full items-center justify-center">

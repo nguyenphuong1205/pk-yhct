@@ -546,7 +546,7 @@ export function OutpatientChartPrint({
             <p className="italic">
               Ngày {sign1.dd} tháng {sign1.mo} năm {sign1.yyyy}
             </p>
-            <p className="font-bold">Y/Bác sĩ điều trị</p>
+            <p className="font-bold">Bác sĩ điều trị</p>
             <p className="italic">(Ký và ghi rõ họ tên)</p>
             <div className="print-signature-slot">
               {treatingDoctorSignature && (
@@ -755,7 +755,7 @@ export function OutpatientChartPrint({
             <p className="italic">
               {sign2.hh} giờ {sign2.mm}, ngày {sign2.dd} tháng {sign2.mo} năm {sign2.yyyy}
             </p>
-            <p className="mt-1 font-bold">Y/Bác sĩ điều trị</p>
+            <p className="mt-1 font-bold">Bác sĩ điều trị</p>
             <p className="italic">(Ký, ghi rõ họ tên)</p>
             <div className="print-signature-slot">
               {treatingDoctorSignature && (
@@ -896,7 +896,7 @@ export function OutpatientChartPrint({
               <p className="italic">
                 Ngày {sign3.dd} tháng {sign3.mo} năm {sign3.yyyy}
               </p>
-              <p className="mt-1 font-bold">Y/Bác sĩ điều trị</p>
+              <p className="mt-1 font-bold">Bác sĩ điều trị</p>
               <p className="italic">(Ký, ghi rõ họ tên)</p>
               <div className="print-signature-slot">
                 {treatingDoctorSignature && (

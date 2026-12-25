@@ -3,7 +3,9 @@ import { CheckCircle2, AlertCircle, Clock } from 'lucide-react'
 import { useAuth } from './contexts/AuthContext'
 import { Layout } from './components/Layout'
 import type { NavKey } from './components/Layout'
+import { MfaVerifyScreen } from './components/MfaVerifyScreen'
 import { resolveRoomName, useClinicRooms } from './lib/clinicRooms'
+import { canAccessNav } from './lib/permissions'
 
 const AuthPage = lazy(() =>
   import('./pages/AuthPage').then((m) => ({ default: m.AuthPage }))
@@ -55,6 +57,12 @@ const ClinicRoomsPage = lazy(() =>
 const ClinicUsersPage = lazy(() =>
   import('./pages/ClinicUsersPage').then((m) => ({ default: m.ClinicUsersPage }))
 )
+const AuditLogsPage = lazy(() =>
+  import('./pages/AuditLogsPage').then((m) => ({ default: m.AuditLogsPage }))
+)
+const BackupsPage = lazy(() =>
+  import('./pages/BackupsPage').then((m) => ({ default: m.BackupsPage }))
+)
 const UserProfilePage = lazy(() =>
   import('./pages/UserProfilePage').then((m) => ({ default: m.UserProfilePage }))
 )
@@ -89,8 +97,18 @@ export default function App() {
     const params = new URLSearchParams(window.location.search)
     return params.has('phat-thuoc') ? params.get('phat-thuoc') ?? '' : null
   })
-  const { session, clinic, isManager, loading, isPasswordRecovery, idleWarningSeconds, resetIdleTimer } =
-    useAuth()
+  const {
+    session,
+    clinic,
+    isManager,
+    permissions,
+    twoFactorRequired,
+    mfaChecking,
+    loading,
+    isPasswordRecovery,
+    idleWarningSeconds,
+    resetIdleTimer,
+  } = useAuth()
   const { activeRooms } = useClinicRooms(session ? clinic?.id : null)
   const [activeNav, setActiveNav] = useState<NavKey>('dashboard')
   const [activeClinicRoom, setActiveClinicRoom] = useState<string>('Phòng khám YHCT 01')
@@ -102,10 +120,11 @@ export default function App() {
   }, [activeRooms, activeClinicRoom])
 
   useEffect(() => {
-    if ((activeNav === 'clinic_rooms' || activeNav === 'clinic_users') && !isManager) {
-      setActiveNav('settings')
+    if (loading) return
+    if (!canAccessNav(permissions, activeNav)) {
+      setActiveNav(permissions.defaultNav)
     }
-  }, [activeNav, isManager])
+  }, [activeNav, permissions, loading])
   const [prefillExam, setPrefillExam] = useState<{
     patientId: number
     appointmentId?: number
@@ -221,7 +240,7 @@ export default function App() {
     )
   }
 
-  if (loading) {
+  if (loading || mfaChecking) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#F6F8F5] px-4">
         <img
@@ -245,6 +264,11 @@ export default function App() {
         />
       </Suspense>
     )
+  }
+
+  // Mandatory 2FA (TOTP / Email OTP) verification gate
+  if (twoFactorRequired) {
+    return <MfaVerifyScreen />
   }
 
   return (
@@ -300,7 +324,7 @@ export default function App() {
             <InvoicesPage
               prefillMedicalRecordId={prefillInvoiceRecordId}
               onClearPrefill={clearInvoicePrefill}
-              onNavigateSettings={() => setActiveNav('settings')}
+              onNavigateSettings={isManager ? () => setActiveNav('settings') : undefined}
               onOpenMedicalRecord={(patientId, recordId, chartId) =>
                 handleOpenPatientInClinic(patientId, chartId, recordId)
               }
@@ -317,8 +341,11 @@ export default function App() {
           )}
           {activeNav === 'pharmacy' && (
             <PharmacyPage
-              onOpenMedicalRecord={(patientId, recordId, chartId) =>
-                handleOpenPatientInClinic(patientId, chartId, recordId)
+              onOpenMedicalRecord={
+                canAccessNav(permissions, 'records')
+                  ? (patientId, recordId, chartId) =>
+                      handleOpenPatientInClinic(patientId, chartId, recordId)
+                  : undefined
               }
               onNotify={notify}
             />
@@ -338,6 +365,8 @@ export default function App() {
           {activeNav === 'settings' && <SettingsPage onNotify={notify} />}
           {activeNav === 'clinic_rooms' && <ClinicRoomsPage onNotify={notify} />}
           {activeNav === 'clinic_users' && <ClinicUsersPage onNotify={notify} />}
+          {activeNav === 'audit_logs' && <AuditLogsPage onNotify={notify} />}
+          {activeNav === 'backups' && <BackupsPage onNotify={notify} />}
           {activeNav === 'user_profile' && <UserProfilePage onNotify={notify} />}
         </Suspense>
       </Layout>

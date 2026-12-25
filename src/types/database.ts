@@ -528,6 +528,7 @@ export type Database = {
           clinic_name: string
           created_at: string
           email: string | null
+          email_2fa_enabled: boolean
           full_name: string
           id: string
           phone: string | null
@@ -540,6 +541,7 @@ export type Database = {
           clinic_name?: string
           created_at?: string
           email?: string | null
+          email_2fa_enabled?: boolean
           full_name?: string
           id: string
           phone?: string | null
@@ -552,6 +554,7 @@ export type Database = {
           clinic_name?: string
           created_at?: string
           email?: string | null
+          email_2fa_enabled?: boolean
           full_name?: string
           id?: string
           phone?: string | null
@@ -799,6 +802,7 @@ export type Database = {
           provider: string
           provider_api_url: string | null
           provider_branch_code: string
+          provider_has_credentials: boolean
           provider_has_password: boolean
           provider_is_sandbox: boolean
           provider_issue_mode: string
@@ -825,6 +829,7 @@ export type Database = {
           provider?: string
           provider_api_url?: string | null
           provider_branch_code?: string
+          provider_has_credentials?: boolean
           provider_has_password?: boolean
           provider_is_sandbox?: boolean
           provider_issue_mode?: string
@@ -851,6 +856,7 @@ export type Database = {
           provider?: string
           provider_api_url?: string | null
           provider_branch_code?: string
+          provider_has_credentials?: boolean
           provider_has_password?: boolean
           provider_is_sandbox?: boolean
           provider_issue_mode?: string
@@ -869,6 +875,69 @@ export type Database = {
             foreignKeyName: 'clinic_invoice_settings_clinic_id_fkey'
             columns: ['clinic_id']
             isOneToOne: true
+            referencedRelation: 'clinics'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      clinic_backups: {
+        Row: {
+          backup_type: string
+          checksum_sha256: string
+          clinic_id: number
+          created_at: string
+          created_by: string | null
+          created_by_name: string | null
+          gdrive_error: string | null
+          gdrive_file_id: string | null
+          gdrive_file_name: string | null
+          gdrive_file_url: string | null
+          gdrive_status: string
+          gdrive_synced_at: string | null
+          id: number
+          notes: string | null
+          payload: Json
+          record_counts: Json
+          size_bytes: number
+          status: string
+        }
+        Insert: never
+        Update: never
+        Relationships: [
+          {
+            foreignKeyName: 'clinic_backups_clinic_id_fkey'
+            columns: ['clinic_id']
+            isOneToOne: false
+            referencedRelation: 'clinics'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      medical_audit_logs: {
+        Row: {
+          action: string
+          actor_id: string | null
+          actor_name: string | null
+          actor_role: string | null
+          changed_fields: string[]
+          clinic_id: number
+          created_at: string
+          id: number
+          new_data: Json | null
+          old_data: Json | null
+          patient_id: number | null
+          patient_name: string | null
+          record_id: string
+          summary: string
+          table_name: string
+        }
+        Insert: never
+        Update: never
+        Relationships: [
+          {
+            foreignKeyName: 'medical_audit_logs_clinic_id_fkey'
+            columns: ['clinic_id']
+            isOneToOne: false
             referencedRelation: 'clinics'
             referencedColumns: ['id']
           },
@@ -1829,6 +1898,46 @@ export type Database = {
         }
         Returns: Json
       }
+      create_clinic_backup: {
+        Args: {
+          p_notes?: string | null
+        }
+        Returns: Json
+      }
+      get_email_2fa_status: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      mark_email_2fa_verified: {
+        Args: {
+          p_enable?: boolean | null
+        }
+        Returns: Json
+      }
+      disable_email_2fa: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      get_clinic_invoice_public_config: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          seller_name: string
+          seller_tax_code: string | null
+          seller_address: string | null
+          seller_phone: string | null
+          seller_email: string | null
+          bank_account: string | null
+          bank_name: string | null
+          invoice_type: string
+          invoice_series: string
+          next_invoice_number: number
+          default_vat_rate: string
+          provider: string
+          provider_is_sandbox: boolean
+          provider_issue_mode: string
+          provider_configured: boolean
+        }[]
+      }
     }
     Enums: {
       [_ in never]: never
@@ -1852,6 +1961,8 @@ export type PillPrescriptionItem = Database['public']['Tables']['pill_prescripti
 export type RecordMedicalSupply = Database['public']['Tables']['record_medical_supplies']['Row']
 export type RecordTreatment = Database['public']['Tables']['record_treatments']['Row']
 export type ClinicInvoiceSettings = Database['public']['Tables']['clinic_invoice_settings']['Row']
+export type ClinicInvoicePublicConfig =
+  Database['public']['Functions']['get_clinic_invoice_public_config']['Returns'][number]
 export type Invoice = Database['public']['Tables']['invoices']['Row']
 export type InvoiceItem = Database['public']['Tables']['invoice_items']['Row']
 export type Disease = Database['public']['Tables']['diseases']['Row']
@@ -1866,3 +1977,5 @@ export type NationalPrescription = Database['public']['Tables']['national_prescr
 export type NationalPrescriptionItem =
   Database['public']['Tables']['national_prescription_items']['Row']
 export type DoctorSignature = Database['public']['Tables']['doctor_signatures']['Row']
+export type MedicalAuditLog = Database['public']['Tables']['medical_audit_logs']['Row']
+export type ClinicBackup = Database['public']['Tables']['clinic_backups']['Row']

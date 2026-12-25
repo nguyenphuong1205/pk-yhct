@@ -39,20 +39,20 @@ import {
   generateLookupCode,
   getProviderLabel,
   numberToVietnameseWords,
-  resolveMinvoiceBaseUrl,
   resolveMinvoicePortalUrl,
 } from '../lib/invoiceUtils'
 import {
   deleteMinvoiceDraft,
   downloadMinvoicePdf,
   downloadMinvoiceXml,
+  getMinvoicePortalUrl,
   publishInvoiceToMinvoice,
   signInvoiceOnMinvoice,
   syncInvoiceWithMinvoice,
   syncPendingMinvoiceBatch,
 } from '../lib/minvoiceClient'
 import type {
-  ClinicInvoiceSettings,
+  ClinicInvoicePublicConfig,
   Invoice,
   InvoiceItem,
   MedicalRecord,
@@ -584,7 +584,7 @@ export function InvoicesPage({
 }: InvoicesPageProps) {
   const { user, clinic, isManager } = useAuth()
   const [invoices, setInvoices] = useState<InvoiceWithItems[]>([])
-  const [settings, setSettings] = useState<ClinicInvoiceSettings | null>(null)
+  const [settings, setSettings] = useState<ClinicInvoicePublicConfig | null>(null)
   const [patients, setPatients] = useState<Patient[]>([])
   const [records, setRecords] = useState<SourceRecord[]>([])
   const [loading, setLoading] = useState(true)
@@ -620,9 +620,7 @@ export function InvoicesPage({
   const [busyActionLabel, setBusyActionLabel] = useState<string>('')
 
   const isMinvoiceActive = settings?.provider === 'minvoice'
-  const isMinvoiceReady = Boolean(
-    isMinvoiceActive && settings?.provider_username?.trim() && settings?.provider_has_password
-  )
+  const isMinvoiceReady = Boolean(isMinvoiceActive && settings?.provider_configured)
 
   const loadAll = useCallback(async () => {
     setLoading(true)
@@ -632,7 +630,7 @@ export function InvoicesPage({
         .select('*, invoice_items(*)')
         .order('issued_at', { ascending: false })
         .order('id', { ascending: false }),
-      supabase.from('clinic_invoice_settings').select('*').maybeSingle(),
+      supabase.rpc('get_clinic_invoice_public_config'),
       supabase.from('patients').select('*'),
       supabase
         .from('medical_records')
@@ -652,8 +650,8 @@ export function InvoicesPage({
         prev ? (nextInvoices.find((i) => i.id === prev.id) ?? prev) : null
       )
     }
-    if (!setRes.error && setRes.data) {
-      setSettings(setRes.data)
+    if (!setRes.error && Array.isArray(setRes.data)) {
+      setSettings(setRes.data[0] ?? null)
     }
     if (!patRes.error && patRes.data) {
       setPatients([...patRes.data].sort((a, b) => compareVi(b.patient_code, a.patient_code)))
@@ -1138,10 +1136,26 @@ export function InvoicesPage({
   }
 
   const isUsbDraftMode = isMinvoiceActive && settings?.provider_issue_mode === 'save_draft'
-  const minvoicePortalUrl = resolveMinvoicePortalUrl(
-    Boolean(settings?.provider_is_sandbox),
-    settings?.seller_tax_code
-  )
+  const [openingPortal, setOpeningPortal] = useState(false)
+  const handleOpenMinvoicePortal = async () => {
+    if (openingPortal) return
+    setOpeningPortal(true)
+    try {
+      const res = await getMinvoicePortalUrl()
+      const url =
+        res.portalUrl ||
+        resolveMinvoicePortalUrl(Boolean(settings?.provider_is_sandbox), settings?.seller_tax_code)
+      window.open(url, '_blank', 'noopener,noreferrer')
+    } catch {
+      const fallbackUrl = resolveMinvoicePortalUrl(
+        Boolean(settings?.provider_is_sandbox),
+        settings?.seller_tax_code
+      )
+      window.open(fallbackUrl, '_blank', 'noopener,noreferrer')
+    } finally {
+      setOpeningPortal(false)
+    }
+  }
   const syncableMinvoiceInvoices = useMemo(
     () =>
       invoices.filter(
@@ -1524,14 +1538,6 @@ export function InvoicesPage({
             <span className="font-semibold">
               M-Invoice 2.0 ({settings?.provider_is_sandbox ? 'Môi trường Test / Sandbox' : 'Môi trường Thật / Production'})
             </span>
-            <span className="font-mono text-[11px] opacity-80">
-              •{' '}
-              {resolveMinvoiceBaseUrl(
-                settings?.provider_api_url,
-                Boolean(settings?.provider_is_sandbox),
-                settings?.seller_tax_code
-              )}
-            </span>
             {isMinvoiceReady ? (
               <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-semibold">
                 {isUsbDraftMode
@@ -1540,7 +1546,7 @@ export function InvoicesPage({
               </span>
             ) : (
               <span className="font-medium text-rose-700">
-                • Chờ nhập tài khoản &amp; mật khẩu API để kích hoạt
+                • Chờ Quản lý thiết lập tài khoản &amp; mật khẩu API
               </span>
             )}
           </div>
@@ -1574,15 +1580,15 @@ export function InvoicesPage({
                   )}
                 </button>
                 {isUsbDraftMode && (
-                  <a
-                    href={minvoicePortalUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg bg-amber-700 px-3 py-1.5 font-semibold text-white hover:bg-amber-800"
+                  <button
+                    type="button"
+                    disabled={openingPortal}
+                    onClick={() => void handleOpenMinvoicePortal()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-700 px-3 py-1.5 font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                     Mở M-Invoice ký USB
-                  </a>
+                  </button>
                 )}
                 {syncableMinvoiceInvoices.length > 0 && (
                   <button
@@ -1769,16 +1775,16 @@ export function InvoicesPage({
                           {inv.status === 'Chờ xuất' && (
                             isUsbDraftMode && inv.external_invoice_id ? (
                               <>
-                                <a
-                                  href={minvoicePortalUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
+                                <button
+                                  type="button"
+                                  disabled={openingPortal}
+                                  onClick={() => void handleOpenMinvoicePortal()}
                                   title="Mở cổng M-Invoice để cắm USB Token ký số hóa đơn này"
-                                  className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100 disabled:opacity-60"
                                 >
                                   <ExternalLink className="h-3.5 w-3.5" />
                                   Ký USB
-                                </a>
+                                </button>
                                 <button
                                   type="button"
                                   disabled={busyInvoiceId === inv.id}
@@ -1947,15 +1953,15 @@ export function InvoicesPage({
                       {inv.status === 'Chờ xuất' && (
                         isUsbDraftMode && inv.external_invoice_id ? (
                           <>
-                            <a
-                              href={minvoicePortalUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-semibold text-white"
+                            <button
+                              type="button"
+                              disabled={openingPortal}
+                              onClick={() => void handleOpenMinvoicePortal()}
+                              className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
                             >
                               <ExternalLink className="h-3.5 w-3.5" />
                               Ký USB
-                            </a>
+                            </button>
                             <button
                               type="button"
                               disabled={busyInvoiceId === inv.id}

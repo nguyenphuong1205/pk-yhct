@@ -55,11 +55,16 @@ export function resolveMinvoiceBaseUrl(
 
 export function resolveMinvoicePortalUrl(
   isSandbox: boolean,
-  sellerTaxCode: string | null | undefined
+  sellerTaxCode: string | null | undefined,
+  customApiUrl?: string | null
 ): string {
   if (isSandbox) return MINVOICE_SANDBOX_PORTAL_URL
+  const trimmed = (customApiUrl ?? '').trim().replace(/\/+$/, '')
+  if (trimmed) {
+    return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+  }
   const cleanMst = (sellerTaxCode ?? '').replace(/[^0-9-]/g, '')
-  return cleanMst ? `https://${cleanMst}.minvoice.net` : 'https://minvoice.vn'
+  return cleanMst ? `https://${cleanMst}.minvoice.app` : 'https://minvoice.vn'
 }
 
 export function getProviderLabel(provider: string): string {

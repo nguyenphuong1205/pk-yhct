@@ -45,6 +45,77 @@ async function callMinvoiceProxy<T extends BaseProxyResponse>(
   return data
 }
 
+export interface MinvoiceEnvMasked {
+  apiUrlMasked: string
+  usernameMasked: string
+  branchCodeMasked: string
+  issueMode: string
+  invoiceType: string
+  invoiceSeriesMasked: string
+  hasPassword: boolean
+  hasCredentials: boolean
+}
+
+export interface MinvoiceEnvUnlocked {
+  apiUrl: string
+  username: string
+  branchCode: string
+  issueMode: string
+  invoiceType: string
+  invoiceSeries: string
+  hasPassword: boolean
+  hasCredentials: boolean
+}
+
+export interface MinvoiceVaultConfigResponse {
+  ok: boolean
+  unlocked: boolean
+  sandbox: MinvoiceEnvMasked | MinvoiceEnvUnlocked
+  production: MinvoiceEnvMasked | MinvoiceEnvUnlocked
+}
+
+export interface MinvoiceEnvSaveInput {
+  apiUrl?: string
+  username?: string
+  branchCode?: string
+  issueMode?: string
+  invoiceType?: string
+  invoiceSeries?: string
+  password?: string
+  clearPassword?: boolean
+}
+
+export async function getMinvoiceVaultConfig(managerPassword?: string) {
+  return callMinvoiceProxy<BaseProxyResponse & MinvoiceVaultConfigResponse>({
+    action: 'get_vault_config',
+    ...(managerPassword ? { managerPassword } : {}),
+  })
+}
+
+export async function saveMinvoiceVaultConfig(params: {
+  provider?: string
+  sandbox?: MinvoiceEnvSaveInput
+  production?: MinvoiceEnvSaveInput
+}) {
+  return callMinvoiceProxy<
+    BaseProxyResponse & {
+      sandbox: MinvoiceEnvMasked
+      production: MinvoiceEnvMasked
+      sandboxUnlocked: MinvoiceEnvUnlocked
+      productionUnlocked: MinvoiceEnvUnlocked
+    }
+  >({
+    action: 'save_vault_config',
+    ...params,
+  })
+}
+
+export async function getMinvoicePortalUrl() {
+  return callMinvoiceProxy<BaseProxyResponse & { portalUrl: string }>({
+    action: 'get_portal_url',
+  })
+}
+
 export async function saveMinvoiceCredentials(password: string, clear = false) {
   return callMinvoiceProxy<BaseProxyResponse & { hasPassword: boolean }>({
     action: 'save_credentials',

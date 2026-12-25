@@ -14,11 +14,13 @@ const REMEMBER_ME_KEY = 'yhct_remember_me'
 const REMEMBERED_EMAIL_KEY = 'yhct_remembered_email'
 
 export function getRememberMe(): boolean {
-  if (typeof window === 'undefined') return false
+  if (typeof window === 'undefined') return true
   try {
-    return window.localStorage.getItem(REMEMBER_ME_KEY) === 'true'
+    const raw = window.localStorage.getItem(REMEMBER_ME_KEY)
+    // Mặc định bật lưu phiên (7 ngày) trừ khi người dùng chủ động bỏ chọn
+    return raw === null ? true : raw === 'true'
   } catch {
-    return false
+    return true
   }
 }
 

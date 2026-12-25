@@ -1,13 +1,17 @@
 import { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react'
 import type { ReactNode } from 'react'
 import type { Session, User } from '@supabase/supabase-js'
-import { getRememberMe, supabase } from '../lib/supabase'
+import { supabase } from '../lib/supabase'
 import { translateAuthError } from '../lib/format'
+import { getRolePermissions, type RolePermissions } from '../lib/permissions'
 import type { Clinic, Profile } from '../types/database'
 
-const IDLE_TIMEOUT_MS = 30 * 60 * 1000 // 30 phút
-const IDLE_WARNING_MS = 60 * 1000 // Cảnh báo 60 giây cuối trước khi đăng xuất
-const LAST_ACTIVITY_KEY = 'yhct_last_activity_at'
+const SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000 // Lưu phiên đăng nhập 7 ngày (1 tuần)
+const IP_CHECK_INTERVAL_MS = 3 * 60 * 1000 // Kiểm tra đổi IP / hết hạn phiên mỗi 3 phút
+const IP_CHECK_THROTTLE_MS = 15 * 1000 // Giãn cách tối thiểu 15 giây khi chuyển tab
+const SESSION_STARTED_AT_KEY = 'yhct_session_started_at'
+
+export type Email2faReason = 'verified' | 'unverified' | 'new_ip' | 'session_expired' | 'disabled'
 
 interface AuthContextValue {
   session: Session | null
@@ -15,6 +19,17 @@ interface AuthContextValue {
   profile: Profile | null
   clinic: Clinic | null
   isManager: boolean
+  permissions: RolePermissions
+  mfaRequired: boolean
+  mfaEnabled: boolean
+  email2faRequired: boolean
+  email2faEnabled: boolean
+  twoFactorRequired: boolean
+  email2faReason: Email2faReason | null
+  email2faCurrentIp: string | null
+  email2faVerifiedIp: string | null
+  email2faExpiresAt: string | null
+  mfaChecking: boolean
   loading: boolean
   isPasswordRecovery: boolean
   authUrlError: string | null
@@ -25,6 +40,7 @@ interface AuthContextValue {
   clearPasswordRecovery: () => void
   clearAuthUrlError: () => void
   refreshProfile: () => Promise<void>
+  refreshMfaStatus: () => Promise<void>
   signOut: () => Promise<void>
 }
 
@@ -54,10 +70,10 @@ function readInitialAuthUrlState(): { isRecovery: boolean; urlError: string | nu
   return { isRecovery, urlError }
 }
 
-function readStoredActivity(): number | null {
+function readSessionStartedAt(): number | null {
   if (typeof window === 'undefined') return null
   try {
-    const raw = window.localStorage.getItem(LAST_ACTIVITY_KEY)
+    const raw = window.localStorage.getItem(SESSION_STARTED_AT_KEY)
     const parsed = raw ? Number(raw) : NaN
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null
   } catch {
@@ -65,19 +81,19 @@ function readStoredActivity(): number | null {
   }
 }
 
-function writeStoredActivity(timestamp: number): void {
+function writeSessionStartedAt(timestamp: number): void {
   if (typeof window === 'undefined') return
   try {
-    window.localStorage.setItem(LAST_ACTIVITY_KEY, String(timestamp))
+    window.localStorage.setItem(SESSION_STARTED_AT_KEY, String(timestamp))
   } catch {
     // ignore storage errors
   }
 }
 
-function clearStoredActivity(): void {
+function clearSessionStartedAt(): void {
   if (typeof window === 'undefined') return
   try {
-    window.localStorage.removeItem(LAST_ACTIVITY_KEY)
+    window.localStorage.removeItem(SESSION_STARTED_AT_KEY)
   } catch {
     // ignore storage errors
   }
@@ -89,14 +105,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [clinic, setClinic] = useState<Clinic | null>(null)
   const [loading, setLoading] = useState(true)
+  const [mfaRequired, setMfaRequired] = useState(false)
+  const [mfaEnabled, setMfaEnabled] = useState(false)
+  const [email2faRequired, setEmail2faRequired] = useState(false)
+  const [email2faEnabled, setEmail2faEnabled] = useState(false)
+  const [twoFactorRequired, setTwoFactorRequired] = useState(false)
+  const [email2faReason, setEmail2faReason] = useState<Email2faReason | null>(null)
+  const [email2faCurrentIp, setEmail2faCurrentIp] = useState<string | null>(null)
+  const [email2faVerifiedIp, setEmail2faVerifiedIp] = useState<string | null>(null)
+  const [email2faExpiresAt, setEmail2faExpiresAt] = useState<string | null>(null)
+  const [mfaChecking, setMfaChecking] = useState(false)
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(initialUrlState.isRecovery)
   const [authUrlError, setAuthUrlError] = useState<string | null>(initialUrlState.urlError)
   const [idleWarningSeconds, setIdleWarningSeconds] = useState<number | null>(null)
   const [idleLogoutNotice, setIdleLogoutNotice] = useState<string | null>(null)
 
-  const lastActivityRef = useRef<number>(Date.now())
-  const signingOutIdleRef = useRef(false)
+  const signingOutExpiredRef = useRef(false)
+  const lastMfaCheckRef = useRef<number>(0)
   const loadedProfileUserIdRef = useRef<string | null>(null)
+  const currentUserIdRef = useRef<string | null>(null)
 
   const loadClinic = useCallback(async (clinicId: number | null) => {
     if (!clinicId) {
@@ -137,25 +164,136 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const signOut = useCallback(async () => {
-    clearStoredActivity()
+    clearSessionStartedAt()
     loadedProfileUserIdRef.current = null
+    currentUserIdRef.current = null
     setIdleWarningSeconds(null)
     await supabase.auth.signOut()
     setSession(null)
     setProfile(null)
     setClinic(null)
+    setMfaRequired(false)
+    setMfaEnabled(false)
+    setEmail2faRequired(false)
+    setEmail2faEnabled(false)
+    setTwoFactorRequired(false)
+    setEmail2faReason(null)
+    setEmail2faCurrentIp(null)
+    setEmail2faVerifiedIp(null)
+    setEmail2faExpiresAt(null)
     setIsPasswordRecovery(false)
   }, [])
 
   const resetIdleTimer = useCallback(() => {
-    const now = Date.now()
-    lastActivityRef.current = now
-    writeStoredActivity(now)
     setIdleWarningSeconds(null)
   }, [])
 
   const clearIdleLogoutNotice = useCallback(() => {
     setIdleLogoutNotice(null)
+  }, [])
+
+  const refreshMfaStatus = useCallback(async () => {
+    lastMfaCheckRef.current = Date.now()
+    try {
+      const wantsEnableEmail2fa =
+        typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search).get('enable-email-2fa') === '1'
+
+      const [aalRes, emailRes] = await Promise.all([
+        supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
+        supabase.rpc('get_email_2fa_status'),
+      ])
+
+      let needsMfa = false
+      let hasMfa = false
+      if (!aalRes.error && aalRes.data) {
+        needsMfa = aalRes.data.nextLevel === 'aal2' && aalRes.data.currentLevel !== 'aal2'
+        hasMfa = aalRes.data.nextLevel === 'aal2' || aalRes.data.currentLevel === 'aal2'
+        setMfaRequired(needsMfa)
+        setMfaEnabled(hasMfa)
+      } else {
+        setMfaRequired(false)
+        setMfaEnabled(false)
+      }
+
+      let hasEmail = false
+      let needsEmail = false
+      if (!emailRes.error && emailRes.data && typeof emailRes.data === 'object') {
+        const st = emailRes.data as {
+          enabled?: boolean
+          verified?: boolean
+          required?: boolean
+          has_otp_amr?: boolean
+          reason?: Email2faReason
+          current_ip?: string | null
+          verified_ip?: string | null
+          expires_at?: string | null
+        }
+
+        // Complete email-2FA activation if user clicked the magic/OTP confirmation link
+        if (wantsEnableEmail2fa && st.has_otp_amr && !st.enabled) {
+          const { data: activated } = await supabase.rpc('mark_email_2fa_verified', {
+            p_enable: true,
+          })
+          window.history.replaceState({}, document.title, window.location.pathname)
+          const actObj = (activated ?? {}) as {
+            enabled?: boolean
+            required?: boolean
+            reason?: Email2faReason
+            current_ip?: string | null
+            verified_ip?: string | null
+            expires_at?: string | null
+          }
+          hasEmail = Boolean(actObj.enabled ?? true)
+          needsEmail = Boolean(actObj.required ?? false)
+          setEmail2faEnabled(hasEmail)
+          setEmail2faRequired(needsEmail)
+          setEmail2faReason(actObj.reason ?? 'verified')
+          setEmail2faCurrentIp(actObj.current_ip ?? st.current_ip ?? null)
+          setEmail2faVerifiedIp(actObj.verified_ip ?? st.current_ip ?? null)
+          setEmail2faExpiresAt(actObj.expires_at ?? null)
+          writeSessionStartedAt(Date.now())
+        } else {
+          if (wantsEnableEmail2fa && typeof window !== 'undefined') {
+            window.history.replaceState({}, document.title, window.location.pathname)
+          }
+          hasEmail = Boolean(st.enabled)
+          needsEmail = Boolean(st.required)
+          setEmail2faEnabled(hasEmail)
+          setEmail2faRequired(needsEmail)
+          setEmail2faReason(st.reason ?? null)
+          setEmail2faCurrentIp(st.current_ip ?? null)
+          setEmail2faVerifiedIp(st.verified_ip ?? null)
+          setEmail2faExpiresAt(st.expires_at ?? null)
+        }
+      } else {
+        setEmail2faEnabled(false)
+        setEmail2faRequired(false)
+        setEmail2faReason(null)
+        setEmail2faCurrentIp(null)
+        setEmail2faVerifiedIp(null)
+        setEmail2faExpiresAt(null)
+      }
+
+      // If multiple 2FA methods are enabled, verifying ANY ONE method (and binding IP/7d session) unlocks access.
+      if (hasEmail) {
+        setTwoFactorRequired(needsEmail)
+      } else if (hasMfa) {
+        setTwoFactorRequired(needsMfa)
+      } else {
+        setTwoFactorRequired(false)
+      }
+    } catch {
+      setMfaRequired(false)
+      setMfaEnabled(false)
+      setEmail2faRequired(false)
+      setEmail2faEnabled(false)
+      setTwoFactorRequired(false)
+      setEmail2faReason(null)
+      setEmail2faCurrentIp(null)
+      setEmail2faVerifiedIp(null)
+      setEmail2faExpiresAt(null)
+    }
   }, [])
 
   useEffect(() => {
@@ -164,33 +302,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     supabase.auth.getSession().then(async ({ data: { session: initialSession } }) => {
       if (!mounted) return
 
-      // If Remember Me is OFF and a tab session was idle >= 30 minutes before reload, sign out immediately
+      // Enforce 7-day maximum session lifetime
       if (initialSession && !initialUrlState.isRecovery) {
-        const storedAt = readStoredActivity()
-        if (!getRememberMe() && storedAt && Date.now() - storedAt >= IDLE_TIMEOUT_MS) {
-          clearStoredActivity()
+        const startedAt = readSessionStartedAt()
+        if (startedAt && Date.now() - startedAt >= SESSION_DURATION_MS) {
+          clearSessionStartedAt()
           await supabase.auth.signOut()
           if (!mounted) return
           setSession(null)
           setProfile(null)
           setClinic(null)
+          setMfaRequired(false)
+          setMfaEnabled(false)
+          setEmail2faRequired(false)
+          setEmail2faEnabled(false)
+          setTwoFactorRequired(false)
+          setEmail2faReason(null)
+          setEmail2faCurrentIp(null)
+          setEmail2faVerifiedIp(null)
+          setEmail2faExpiresAt(null)
           setIdleLogoutNotice(
-            'Phiên đăng nhập đã tự động kết thúc sau 30 phút không có thao tác. Vui lòng đăng nhập lại.'
+            'Phiên đăng nhập 7 ngày đã hết hạn. Vui lòng đăng nhập và xác thực lại để tiếp tục.'
           )
           setLoading(false)
           return
         }
-        const now = Date.now()
-        lastActivityRef.current = now
-        writeStoredActivity(now)
+        if (!startedAt) {
+          writeSessionStartedAt(Date.now())
+        }
       }
 
+      currentUserIdRef.current = initialSession?.user?.id ?? null
       setSession(initialSession)
       if (initialSession?.user) {
-        await loadProfile(initialSession.user)
+        await Promise.all([loadProfile(initialSession.user), refreshMfaStatus()])
       } else {
         setProfile(null)
         setClinic(null)
+        setMfaRequired(false)
+        setMfaEnabled(false)
+        setEmail2faRequired(false)
+        setEmail2faEnabled(false)
+        setTwoFactorRequired(false)
+        setEmail2faReason(null)
+        setEmail2faCurrentIp(null)
+        setEmail2faVerifiedIp(null)
+        setEmail2faExpiresAt(null)
       }
       if (mounted) setLoading(false)
     })
@@ -203,23 +360,56 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (event === 'PASSWORD_RECOVERY') {
         setIsPasswordRecovery(true)
       } else if (event === 'SIGNED_OUT') {
+        clearSessionStartedAt()
         loadedProfileUserIdRef.current = null
+        currentUserIdRef.current = null
         setIsPasswordRecovery(false)
         setIdleWarningSeconds(null)
+        setMfaRequired(false)
+        setMfaEnabled(false)
+        setEmail2faRequired(false)
+        setEmail2faEnabled(false)
+        setTwoFactorRequired(false)
+        setEmail2faReason(null)
+        setEmail2faCurrentIp(null)
+        setEmail2faVerifiedIp(null)
+        setEmail2faExpiresAt(null)
+        setMfaChecking(false)
       } else if (event === 'SIGNED_IN') {
-        const now = Date.now()
-        lastActivityRef.current = now
-        writeStoredActivity(now)
-        setIdleWarningSeconds(null)
-        setIdleLogoutNotice(null)
+        const nextUid = nextSession?.user?.id ?? null
+        const isFreshLogin = currentUserIdRef.current !== nextUid
+        currentUserIdRef.current = nextUid
+        if (isFreshLogin) {
+          // Only show the blocking MFA check splash on an actual new sign-in,
+          // never when Supabase re-emits SIGNED_IN on tab focus/visibility change.
+          writeSessionStartedAt(Date.now())
+          setIdleWarningSeconds(null)
+          setIdleLogoutNotice(null)
+          setMfaChecking(true)
+        }
       }
       setSession(nextSession)
       if (nextSession?.user) {
+        currentUserIdRef.current = nextSession.user.id
         void loadProfile(nextSession.user)
+        void refreshMfaStatus().finally(() => {
+          if (mounted) setMfaChecking(false)
+        })
       } else {
         loadedProfileUserIdRef.current = null
+        currentUserIdRef.current = null
         setProfile(null)
         setClinic(null)
+        setMfaRequired(false)
+        setMfaEnabled(false)
+        setEmail2faRequired(false)
+        setEmail2faEnabled(false)
+        setTwoFactorRequired(false)
+        setEmail2faReason(null)
+        setEmail2faCurrentIp(null)
+        setEmail2faVerifiedIp(null)
+        setEmail2faExpiresAt(null)
+        setMfaChecking(false)
       }
       setLoading(false)
     })
@@ -228,94 +418,70 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       mounted = false
       subscription.unsubscribe()
     }
-  }, [loadProfile, initialUrlState.isRecovery])
+  }, [loadProfile, refreshMfaStatus, initialUrlState.isRecovery])
 
-  // Track user activity and auto-logout after 30 minutes of inactivity
+  const hasSession = Boolean(session)
+
+  // Keep session valid for 7 days AND re-verify IP/2FA on focus, network reconnect, and periodic interval
   useEffect(() => {
-    if (!session || isPasswordRecovery) {
+    if (!hasSession || isPasswordRecovery) {
       setIdleWarningSeconds(null)
       return
     }
 
-    signingOutIdleRef.current = false
-    const now = Date.now()
-    lastActivityRef.current = now
-    writeStoredActivity(now)
-
-    let lastThrottleWrite = now
-
-    const markActivity = () => {
-      const current = Date.now()
-      lastActivityRef.current = current
-      setIdleWarningSeconds((prev) => (prev !== null ? null : prev))
-      if (current - lastThrottleWrite >= 5000) {
-        lastThrottleWrite = current
-        writeStoredActivity(current)
-      }
+    signingOutExpiredRef.current = false
+    if (!readSessionStartedAt()) {
+      writeSessionStartedAt(Date.now())
     }
 
-    const handleStorageSync = (e: StorageEvent) => {
-      if (e.key === LAST_ACTIVITY_KEY && e.newValue) {
-        const parsed = Number(e.newValue)
-        if (Number.isFinite(parsed) && parsed > lastActivityRef.current) {
-          lastActivityRef.current = parsed
-          setIdleWarningSeconds(null)
-        }
-      }
-    }
-
-    const checkIdle = () => {
-      if (signingOutIdleRef.current) return
-      const storedAt = readStoredActivity()
-      const latestActivity = Math.max(lastActivityRef.current, storedAt ?? 0)
-      const elapsed = Date.now() - latestActivity
-      const remaining = IDLE_TIMEOUT_MS - elapsed
-
-      if (remaining <= 0) {
-        signingOutIdleRef.current = true
+    const checkSessionAndIp = (forceIpCheck = false) => {
+      if (signingOutExpiredRef.current) return
+      const startedAt = readSessionStartedAt()
+      if (startedAt && Date.now() - startedAt >= SESSION_DURATION_MS) {
+        signingOutExpiredRef.current = true
         setIdleLogoutNotice(
-          'Phiên đăng nhập đã tự động kết thúc sau 30 phút không có thao tác để bảo vệ dữ liệu phòng khám. Vui lòng đăng nhập lại.'
+          'Phiên đăng nhập 7 ngày đã hết hạn để bảo vệ dữ liệu phòng khám. Vui lòng đăng nhập lại.'
         )
         void signOut()
-      } else if (remaining <= IDLE_WARNING_MS) {
-        setIdleWarningSeconds(Math.ceil(remaining / 1000))
-      } else {
-        setIdleWarningSeconds((prev) => (prev !== null ? null : prev))
+        return
+      }
+
+      const now = Date.now()
+      if (forceIpCheck || now - lastMfaCheckRef.current >= IP_CHECK_THROTTLE_MS) {
+        void refreshMfaStatus()
       }
     }
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        checkIdle()
+        checkSessionAndIp(false)
       }
     }
 
-    const events: (keyof WindowEventMap)[] = [
-      'mousemove',
-      'mousedown',
-      'keydown',
-      'scroll',
-      'touchstart',
-      'click',
-    ]
-
-    for (const evt of events) {
-      window.addEventListener(evt, markActivity, { passive: true })
+    const handleFocus = () => {
+      checkSessionAndIp(false)
     }
-    window.addEventListener('storage', handleStorageSync)
-    document.addEventListener('visibilitychange', handleVisibilityChange)
 
-    const intervalId = window.setInterval(checkIdle, 1000)
+    const handleOnline = () => {
+      // Network changed / reconnected -> immediately verify whether IP changed
+      checkSessionAndIp(true)
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    window.addEventListener('focus', handleFocus)
+    window.addEventListener('online', handleOnline)
+
+    const intervalId = window.setInterval(() => {
+      checkSessionAndIp(true)
+    }, IP_CHECK_INTERVAL_MS)
 
     return () => {
-      for (const evt of events) {
-        window.removeEventListener(evt, markActivity)
-      }
-      window.removeEventListener('storage', handleStorageSync)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
+      window.removeEventListener('focus', handleFocus)
+      window.removeEventListener('online', handleOnline)
       window.clearInterval(intervalId)
     }
-  }, [session, isPasswordRecovery, signOut])
+  }, [hasSession, isPasswordRecovery, signOut, refreshMfaStatus])
 
   const clearPasswordRecovery = useCallback(() => {
     setIsPasswordRecovery(false)
@@ -342,6 +508,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profile,
         clinic,
         isManager: profile?.role === 'Quản lý',
+        permissions: getRolePermissions(profile?.role),
+        mfaRequired,
+        mfaEnabled,
+        email2faRequired,
+        email2faEnabled,
+        twoFactorRequired,
+        email2faReason,
+        email2faCurrentIp,
+        email2faVerifiedIp,
+        email2faExpiresAt,
+        mfaChecking,
         loading,
         isPasswordRecovery,
         authUrlError,
@@ -352,6 +529,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearPasswordRecovery,
         clearAuthUrlError,
         refreshProfile,
+        refreshMfaStatus,
         signOut,
       }}
     >

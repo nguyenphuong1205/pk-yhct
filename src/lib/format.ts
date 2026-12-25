@@ -186,7 +186,14 @@ export const APPOINTMENT_STATUSES = [
   'Đã hủy',
 ] as const
 
-export const STAFF_ROLES = ['Bác sĩ', 'Y sĩ', 'Quản lý'] as const
+export const STAFF_ROLES = [
+  'Quản lý',
+  'Bác sĩ',
+  'Y sĩ',
+  'Điều dưỡng',
+  'Lễ tân',
+  'Nhà thuốc',
+] as const
 
 export const PAYMENT_METHODS = ['Tiền mặt', 'Chuyển khoản'] as const
 

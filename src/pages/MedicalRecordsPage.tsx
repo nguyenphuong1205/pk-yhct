@@ -72,7 +72,7 @@ import {
 } from '../lib/format'
 import { calculateInvoiceLine, generateLookupCode } from '../lib/invoiceUtils'
 import type {
-  ClinicInvoiceSettings,
+  ClinicInvoicePublicConfig,
   Herb,
   Json,
   OutpatientMedicalChart,
@@ -170,7 +170,7 @@ export function MedicalRecordsPage({
   const [patientCharts, setPatientCharts] = useState<OutpatientMedicalChart[]>([])
   const [invoicedRecordMap, setInvoicedRecordMap] = useState<Record<number, string>>({})
   const [invoicedLookupMap, setInvoicedLookupMap] = useState<Record<number, string>>({})
-  const [invoiceSettings, setInvoiceSettings] = useState<ClinicInvoiceSettings | null>(null)
+  const [invoiceSettings, setInvoiceSettings] = useState<ClinicInvoicePublicConfig | null>(null)
   const [clinicBankInfo, setClinicBankInfo] = useState<{
     bankAccount: string | null
     bankName: string | null
@@ -238,11 +238,7 @@ export function MedicalRecordsPage({
       supabase.from('patients').select('*').order('full_name', { ascending: true }),
       supabase.from('herbs').select('*').order('name', { ascending: true }),
       supabase.from('treatments').select('*').eq('is_active', true).order('name', { ascending: true }),
-      supabase
-        .from('clinic_invoice_settings')
-        .select('*')
-        .limit(1)
-        .maybeSingle(),
+      supabase.rpc('get_clinic_invoice_public_config'),
     ])
 
     setPatients([...(patRes.data ?? [])].sort((a, b) => compareVi(b.patient_code, a.patient_code)))
@@ -250,10 +246,11 @@ export function MedicalRecordsPage({
     setHerbs(allInv.filter((h) => h.inventory_type === 'thuoc_thang'))
     setFinishedMedicines(allInv.filter((h) => h.inventory_type === 'thanh_pham'))
     setTreatments([...(treatRes.data ?? [])].sort((a, b) => compareVi(a.name, b.name)))
-    setInvoiceSettings(bankRes.data ?? null)
+    const publicCfg = Array.isArray(bankRes.data) ? (bankRes.data[0] ?? null) : null
+    setInvoiceSettings(publicCfg)
     setClinicBankInfo({
-      bankAccount: bankRes.data?.bank_account ?? null,
-      bankName: bankRes.data?.bank_name ?? null,
+      bankAccount: publicCfg?.bank_account ?? null,
+      bankName: publicCfg?.bank_name ?? null,
     })
   }, [])
 

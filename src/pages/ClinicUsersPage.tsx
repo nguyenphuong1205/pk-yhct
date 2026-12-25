@@ -23,6 +23,7 @@ import {
   translateAuthError,
   validateStrongPassword,
 } from '../lib/format'
+import { ROLE_META, type StaffRole } from '../lib/permissions'
 import type { Clinic, Profile } from '../types/database'
 
 interface ClinicUsersPageProps {
@@ -30,9 +31,12 @@ interface ClinicUsersPageProps {
 }
 
 const ROLE_BADGE: Record<string, string> = {
-  'Quản lý': 'bg-amber-50 text-amber-800 ring-amber-200',
-  'Bác sĩ': 'bg-emerald-50 text-emerald-800 ring-emerald-200',
-  'Y sĩ': 'bg-sky-50 text-sky-800 ring-sky-200',
+  'Quản lý': ROLE_META['Quản lý'].badgeClass,
+  'Bác sĩ': ROLE_META['Bác sĩ'].badgeClass,
+  'Y sĩ': ROLE_META['Y sĩ'].badgeClass,
+  'Điều dưỡng': ROLE_META['Điều dưỡng'].badgeClass,
+  'Lễ tân': ROLE_META['Lễ tân'].badgeClass,
+  'Nhà thuốc': ROLE_META['Nhà thuốc'].badgeClass,
 }
 
 export function ClinicUsersPage({ onNotify }: ClinicUsersPageProps) {
@@ -520,6 +524,11 @@ export function ClinicUsersPage({ onNotify }: ClinicUsersPageProps) {
                     </option>
                   ))}
                 </select>
+                {ROLE_META[editForm.role as StaffRole] && (
+                  <p className="mt-1.5 text-[11px] leading-snug text-stone-500">
+                    {ROLE_META[editForm.role as StaffRole].summary}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -613,6 +622,11 @@ export function ClinicUsersPage({ onNotify }: ClinicUsersPageProps) {
                   </option>
                 ))}
               </select>
+              {ROLE_META[newUserForm.role as StaffRole] && (
+                <p className="mt-1.5 text-[11px] leading-snug text-stone-500">
+                  {ROLE_META[newUserForm.role as StaffRole].summary}
+                </p>
+              )}
             </div>
           </div>
 
