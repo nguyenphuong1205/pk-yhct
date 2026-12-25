@@ -200,12 +200,11 @@ function NationalPrescriptionDocument({ rx }: { rx: NationalPrescriptionWithItem
           <div>
             <p className="mb-1.5 text-[13px] font-bold uppercase">
               I. Thuốc thang Đông y
-              {rx.formula_name ? ` — ${rx.formula_name}` : ''}
               {rx.dosage_days > 0 ? ` (${rx.dosage_days} thang)` : ''}
             </p>
             <table className="w-full border-collapse border border-black text-[12px]">
               <thead>
-                <tr className="bg-stone-100">
+                <tr className="bg-stone-100 print:bg-white">
                   <th className="w-10 border border-black px-2 py-1.5 text-center">STT</th>
                   <th className="border border-black px-2.5 py-1.5 text-left">Tên vị thuốc</th>
                   <th className="w-24 border border-black px-2 py-1.5 text-center">Liều / thang</th>
@@ -243,7 +242,7 @@ function NationalPrescriptionDocument({ rx }: { rx: NationalPrescriptionWithItem
             </p>
             <table className="w-full border-collapse border border-black text-[12px]">
               <thead>
-                <tr className="bg-stone-100">
+                <tr className="bg-stone-100 print:bg-white">
                   <th className="w-10 border border-black px-2 py-1.5 text-center">STT</th>
                   <th className="border border-black px-2.5 py-1.5 text-left">Tên thuốc</th>
                   <th className="w-28 border border-black px-2 py-1.5 text-center">Số lượng</th>
@@ -315,7 +314,7 @@ function NationalPrescriptionDocument({ rx }: { rx: NationalPrescriptionWithItem
         </div>
       )}
 
-      <p className="mt-5 border-t border-dotted border-stone-400 pt-2 text-center text-[10.5px] italic text-stone-600">
+      <p className="mt-5 pt-2 text-center text-[10.5px] italic text-stone-600">
         Tra cứu đơn thuốc điện tử tại https://donthuocquocgia.vn với mã đơn:{' '}
         <strong className="font-mono not-italic">{rx.prescription_code}</strong>
       </p>

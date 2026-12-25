@@ -45,6 +45,9 @@ const DiseasesPage = lazy(() =>
 const HerbalFormulasPage = lazy(() =>
   import('./pages/HerbalFormulasPage').then((m) => ({ default: m.HerbalFormulasPage }))
 )
+const ChartTemplatesPage = lazy(() =>
+  import('./pages/ChartTemplatesPage').then((m) => ({ default: m.ChartTemplatesPage }))
+)
 const SignaturesPage = lazy(() =>
   import('./pages/SignaturesPage').then((m) => ({ default: m.SignaturesPage }))
 )
@@ -361,6 +364,7 @@ export default function App() {
           {activeNav === 'treatments' && <TreatmentsPage onNotify={notify} />}
           {activeNav === 'diseases' && <DiseasesPage onNotify={notify} />}
           {activeNav === 'formulas' && <HerbalFormulasPage onNotify={notify} />}
+          {activeNav === 'chart_templates' && <ChartTemplatesPage onNotify={notify} />}
           {activeNav === 'signatures' && <SignaturesPage onNotify={notify} />}
           {activeNav === 'settings' && <SettingsPage onNotify={notify} />}
           {activeNav === 'clinic_rooms' && <ClinicRoomsPage onNotify={notify} />}

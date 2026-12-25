@@ -1338,36 +1338,45 @@ export type Database = {
       }
       clinical_templates: {
         Row: {
+          chart_data: Json
           clinic_id: number
           created_at: string
           icd_diagnoses: Json
           id: number
           name: string
+          notes: string | null
           other_orders: string | null
           progression: string | null
           treatment_principle: string | null
+          updated_at: string
           user_id: string
         }
         Insert: {
+          chart_data?: Json
           clinic_id?: number
           created_at?: string
           icd_diagnoses?: Json
           id?: never
           name: string
+          notes?: string | null
           other_orders?: string | null
           progression?: string | null
           treatment_principle?: string | null
+          updated_at?: string
           user_id?: string
         }
         Update: {
+          chart_data?: Json
           clinic_id?: number
           created_at?: string
           icd_diagnoses?: Json
           id?: never
           name?: string
+          notes?: string | null
           other_orders?: string | null
           progression?: string | null
           treatment_principle?: string | null
+          updated_at?: string
           user_id?: string
         }
         Relationships: [

@@ -126,7 +126,7 @@ export function PublicInvoiceLookupPage({ initialCode, onExit }: PublicInvoiceLo
   const isVatInvoice = result?.invoice_type === '1C'
 
   return (
-    <div className="min-h-screen bg-[#F6F8F5] text-stone-800">
+    <div className="min-h-screen bg-[#F6F8F5] text-stone-800 print:min-h-0 print:bg-white">
       {/* Top Bar */}
       <header className="border-b border-stone-200/80 bg-white print:hidden">
         <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
@@ -156,7 +156,7 @@ export function PublicInvoiceLookupPage({ initialCode, onExit }: PublicInvoiceLo
         </div>
       </header>
 
-      <main className="mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-8 print:max-w-none print:p-0">
+      <main className="mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-8 print:max-w-none print:p-[10mm]">
         {/* Search Card */}
         <section className="rounded-2xl bg-white p-5 shadow-xs ring-1 ring-stone-200/80 print:hidden">
           <div className="mb-3 flex items-center gap-2 text-emerald-800">

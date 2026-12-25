@@ -214,29 +214,22 @@ export function IndicationSlipPrint({ record, clinic, profile }: PrintProps) {
   const printedDoctorName = doctorDisplayName || doctorSignature?.doctor_name || ''
 
   return (
-    <div className="print-doc leading-tight">
-      {/* Compact Header (no QR code) */}
-      <div className="flex items-start justify-between gap-2 text-[10.5px] leading-tight">
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <p className="uppercase">SỞ Y TẾ TP. HỒ CHÍ MINH</p>
-          <p className="text-[11.5px] font-bold uppercase">{clinicName}</p>
-          <p>
-            Địa chỉ: {clinicAddress} • ĐT: {clinicPhone}
-          </p>
-        </div>
-        <div className="shrink-0 space-y-0.5 text-right">
-          <p>Mã LK: {visitCode}</p>
-          <p>Mã BN: {patientCodeDisplay}</p>
-        </div>
+    <div className="print-doc leading-snug">
+      {/* Header (no QR code) */}
+      <div className="space-y-1 text-[12.5px] leading-snug">
+        <p className="uppercase">SỞ Y TẾ TP. HỒ CHÍ MINH</p>
+        <p className="text-[13px] font-bold uppercase">{clinicName}</p>
+        <p>Địa chỉ: {clinicAddress}</p>
+        <p>Số điện thoại: {clinicPhone}</p>
       </div>
 
       {/* Title */}
-      <h1 className="my-1.5 text-center text-[15px] font-bold uppercase tracking-wide">
+      <h1 className="my-4 text-center text-[18px] font-bold uppercase tracking-wide">
         PHIẾU CHỈ ĐỊNH THỦ THUẬT
       </h1>
 
-      {/* Compact Patient Information */}
-      <div className="mb-2 space-y-0.5 border-y border-dotted border-black py-1 text-[11px] leading-tight">
+      {/* Patient Information */}
+      <div className="mb-2.5 space-y-1.5 text-[12.5px] leading-snug">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
           <span>
             Họ tên BN: <strong className="uppercase">{patient?.full_name || '—'}</strong>
@@ -245,27 +238,41 @@ export function IndicationSlipPrint({ record, clinic, profile }: PrintProps) {
           <span>Giới tính: {patient?.gender || '—'}</span>
         </div>
 
-        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
-          <span>SĐT: {patient?.phone || '—'}</span>
-          <span>Phòng: {record.room || 'PK01'}</span>
+        <p>Địa chỉ: {patient?.address || '—'}</p>
+
+        <div className="grid grid-cols-2 gap-x-4">
+          <span>Số điện thoại: {patient?.phone || '—'}</span>
+          <span>Mã LK: {visitCode}</span>
         </div>
 
-        {patient?.address && <p>Địa chỉ: {patient.address}</p>}
+        <div className="grid grid-cols-2 gap-x-4">
+          <span>Phòng: {record.room || 'PK01'}</span>
+          <span>Mã bệnh nhân: {patientCodeDisplay}</span>
+        </div>
+
         <p>Chẩn đoán: {record.tcm_diagnosis || '—'}</p>
       </div>
 
       {/* Procedure / Indication Table */}
-      <table className="w-full border-collapse border border-black text-[11px]">
+      <table className="w-full border-collapse border border-black text-[12.5px] leading-snug">
         <thead>
           <tr>
-            <th className="w-8 border border-black px-1 py-1 text-center font-bold">STT</th>
-            <th className="border border-black px-1.5 py-1 text-center font-bold">
+            <th className="w-10 border border-black px-1.5 py-1.5 text-center align-top font-bold">
+              STT
+            </th>
+            <th className="border border-black px-2 py-1.5 text-center align-top font-bold">
               Tên thủ thuật
             </th>
-            <th className="w-9 border border-black px-1 py-1 text-center font-bold">SL</th>
-            <th className="w-12 border border-black px-1 py-1 text-center font-bold">ĐVT</th>
-            <th className="w-18 border border-black px-1.5 py-1 text-center font-bold">Đơn giá</th>
-            <th className="w-22 border border-black px-1.5 py-1 text-center font-bold">
+            <th className="w-10 border border-black px-1.5 py-1.5 text-center align-top font-bold">
+              SL
+            </th>
+            <th className="w-16 border border-black px-1.5 py-1.5 text-center align-top font-bold">
+              Đơn vị tính
+            </th>
+            <th className="w-22 border border-black px-2 py-1.5 text-center align-top font-bold">
+              Đơn giá
+            </th>
+            <th className="w-24 border border-black px-2 py-1.5 text-center align-top font-bold">
               Thành tiền
             </th>
           </tr>
@@ -273,55 +280,55 @@ export function IndicationSlipPrint({ record, clinic, profile }: PrintProps) {
         <tbody>
           {rows.map((r, idx) => (
             <tr key={idx}>
-              <td className="border border-black px-1 py-1 text-center">{idx + 1}</td>
-              <td className="border border-black px-1.5 py-1 text-left">
+              <td className="border border-black px-1.5 py-1.5 text-center align-top">{idx + 1}</td>
+              <td className="border border-black px-2 py-1.5 text-left align-top">
                 <span>{r.name}</span>
                 {r.notes && (
-                  <span className="block text-[10px] italic text-stone-700">({r.notes})</span>
+                  <span className="block text-[11px] italic text-stone-700">({r.notes})</span>
                 )}
               </td>
-              <td className="border border-black px-1 py-1 text-center">{r.qty}</td>
-              <td className="border border-black px-1 py-1 text-center">{r.unit}</td>
-              <td className="border border-black px-1.5 py-1 text-right">
+              <td className="border border-black px-1.5 py-1.5 text-center align-top">{r.qty}</td>
+              <td className="border border-black px-1.5 py-1.5 text-center align-top">{r.unit}</td>
+              <td className="border border-black px-2 py-1.5 text-right align-top">
                 {formatCommaNumber(r.unitPrice)}
               </td>
-              <td className="border border-black px-1.5 py-1 text-right">
+              <td className="border border-black px-2 py-1.5 text-right align-top">
                 {formatCommaNumber(r.total)}
               </td>
             </tr>
           ))}
           <tr>
-            <td className="border border-black px-1 py-1" />
-            <td colSpan={4} className="border border-black px-1.5 py-1 text-left font-bold">
-              Tổng cộng:
-            </td>
-            <td className="border border-black px-1.5 py-1 text-right font-bold">
-              {formatCommaNumber(grandTotal)}
+            <td className="border border-black px-1.5 py-1.5" />
+            <td colSpan={5} className="border border-black px-2 py-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span>Tổng cộng:</span>
+                <span>{formatCommaNumber(grandTotal)}</span>
+              </div>
             </td>
           </tr>
         </tbody>
       </table>
 
       {record.notes && (
-        <p className="mt-1.5 text-[10.5px]">
+        <p className="mt-2 text-[12px]">
           <strong>Lời dặn:</strong> {record.notes}
         </p>
       )}
 
       {/* Date & Signatures */}
-      <div className="mt-2.5 grid grid-cols-2 text-center text-[11px] leading-tight">
+      <div className="mt-4 grid grid-cols-2 text-center text-[12.5px] leading-snug">
         <div>
           <p className="invisible italic">&nbsp;</p>
-          <p className="mt-0.5 font-bold">Bệnh nhân</p>
-          <p className="text-[10.5px] italic">(Ký, ghi rõ họ tên)</p>
+          <p className="mt-1 font-bold">Bệnh nhân</p>
+          <p className="italic">(Ký, ghi rõ họ tên)</p>
         </div>
         <div>
           <p className="italic">
             Ngày {day} tháng {month} năm {year}
           </p>
-          <p className="mt-0.5 font-bold">Y/Bác sĩ điều trị</p>
-          <p className="text-[10.5px] italic">(Ký, họ tên)</p>
-          <div className="my-0.5 flex h-12 items-center justify-center">
+          <p className="mt-1 font-bold">Y/Bác sĩ điều trị</p>
+          <p className="italic">(Ký, họ tên)</p>
+          <div className="my-1 flex h-12 items-center justify-center">
             {doctorSignature && (
               <img
                 src={doctorSignature.signature_data_url}
@@ -438,14 +445,13 @@ export function PaymentReceiptPrint({
   }
 
   const grandTotal = rows.reduce((sum, r) => sum + r.total, 0)
-  const isPaid = record.payment_status === 'Đã thanh toán'
   const isBankTransfer = paymentMethod.toLowerCase().includes('chuyển khoản')
   const lookupCode = invoiceLookupCode || record.pharmacy_qr_token || receiptCode
   const lookupUrl = `${window.location.origin}/?tra-cuu=${encodeURIComponent(lookupCode)}`
   const transferContent = buildDefaultTransferContent(patient?.full_name, receiptCode)
   const resolvedBankBin = resolveBankBin(bankName)
   const vietQrPayload =
-    isBankTransfer && !isPaid && resolvedBankBin && bankAccount?.trim()
+    isBankTransfer && resolvedBankBin && bankAccount?.trim()
       ? buildVietQrPayload({
         bankBin: resolvedBankBin,
         accountNumber: bankAccount,
@@ -453,7 +459,6 @@ export function PaymentReceiptPrint({
         description: transferContent,
       })
       : null
-  const qrPayload = isBankTransfer ? (isPaid ? lookupUrl : vietQrPayload) : null
   const cashierName = profile?.full_name?.trim() || record.doctor_name?.trim() || ''
   const cashierSignature = findMatchingSignature(signatures, {
     name: cashierName,
@@ -464,25 +469,38 @@ export function PaymentReceiptPrint({
   const patientAddr = (patient?.company_address || patient?.address || '').trim()
 
   return (
-    <div className="print-doc leading-tight">
-      {/* Compact Header */}
-      <div className="space-y-0.5 text-[10.5px] leading-tight">
-        <p className="text-[11.5px] font-bold uppercase">{clinicName}</p>
-        <p>
-          Địa chỉ: {clinicAddress} • ĐT: {clinicPhone}
-        </p>
+    <div className="print-doc relative leading-tight">
+      {/* Header + Top-Right Bank Transfer QR (when payment_method = Chuyển khoản) */}
+      <div className={isBankTransfer ? 'pr-[92px]' : undefined}>
+        <div className="space-y-0.5 text-[12px] leading-tight">
+          <p className="text-[12.5px] font-bold uppercase">{clinicName}</p>
+          <p>Địa chỉ: {clinicAddress}</p>
+          <p>Điện thoại: {clinicPhone}</p>
+        </div>
       </div>
+
+      {isBankTransfer && (
+        <div className="absolute right-0 top-0 flex w-[84px] flex-col items-center text-center">
+          {vietQrPayload ? (
+            <VectorQrCode value={vietQrPayload} size={76} />
+          ) : (
+            <div className="flex h-[76px] w-[76px] items-center justify-center border border-dashed border-black px-1 text-center text-[8.5px] leading-tight">
+              Chưa cấu hình TK ngân hàng
+            </div>
+          )}
+          <p className="mt-0.5 text-[9px] font-bold italic leading-none">QR chuyển khoản</p>
+        </div>
+      )}
 
       {/* Centered Title & Codes */}
-      <div className="my-1.5 text-center">
-        <h1 className="text-[15px] font-bold uppercase tracking-wide">PHIẾU THANH TOÁN</h1>
-        <p className="mt-0.5 text-[10.5px]">
-          Chứng từ số: <strong>{receiptCode}</strong> • Mã BN: <strong>{patientCodeDisplay}</strong>
-        </p>
+      <div className="mt-2 mb-1.5 space-y-0.5 text-center leading-tight">
+        <h1 className="text-[16.5px] font-bold uppercase tracking-wide">PHIẾU THANH TOÁN</h1>
+        <p className="text-[12px]">Chứng từ số: {receiptCode}</p>
+        <p className="text-[12px]">Mã bệnh nhân: {patientCodeDisplay}</p>
       </div>
 
-      {/* Compact Patient & Company Info */}
-      <div className="mb-2 space-y-0.5 border-y border-dotted border-black py-1 text-[11px] leading-tight">
+      {/* Patient & Company Info */}
+      <div className="mb-1.5 space-y-0.5 text-[12px] leading-tight">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
           <span>
             Họ tên BN: <strong className="uppercase">{patient?.full_name || '—'}</strong>
@@ -490,24 +508,20 @@ export function PaymentReceiptPrint({
           <span>Năm sinh: {getYearOfBirth(patient?.date_of_birth) || '—'}</span>
           <span>Giới tính: {patient?.gender || '—'}</span>
         </div>
-        {patientAddr && <p>Địa chỉ: {patientAddr}</p>}
-        {(patient?.company_name || patient?.tax_code) && (
-          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5">
-            {patient?.company_name && <span>Đơn vị: {patient.company_name}</span>}
-            {patient?.tax_code && <span>MST: {patient.tax_code}</span>}
-          </div>
-        )}
+        <p>Địa chỉ: {patientAddr}</p>
+        <p>Tên đơn vị: {patient?.company_name || ''}</p>
+        <p>Mã số thuế: {patient?.tax_code || ''}</p>
       </div>
 
       {/* Payment Table */}
-      <table className="w-full border-collapse border border-black text-[11px]">
+      <table className="w-full border-collapse border border-black text-[12px] leading-tight">
         <thead>
           <tr>
-            <th className="w-8 border border-black px-1 py-1 text-center font-bold">STT</th>
-            <th className="border border-black px-1.5 py-1 text-left font-bold">Nội dung</th>
-            <th className="w-9 border border-black px-1 py-1 text-center font-bold">SL</th>
-            <th className="w-12 border border-black px-1 py-1 text-center font-bold">ĐVT</th>
-            <th className="w-18 border border-black px-1.5 py-1 text-right font-bold">Đơn giá</th>
+            <th className="w-9 border border-black px-1.5 py-1 text-center font-bold">STT</th>
+            <th className="border border-black px-2 py-1 text-left font-bold">Nội dung</th>
+            <th className="w-9 border border-black px-1.5 py-1 text-center font-bold">SL</th>
+            <th className="w-13 border border-black px-1.5 py-1 text-center font-bold">ĐVT</th>
+            <th className="w-20 border border-black px-1.5 py-1 text-right font-bold">Đơn giá</th>
             <th className="w-22 border border-black px-1.5 py-1 text-right font-bold">
               Thành tiền
             </th>
@@ -516,70 +530,51 @@ export function PaymentReceiptPrint({
         <tbody>
           {rows.map((r, idx) => (
             <tr key={idx}>
-              <td className="border border-black px-1 py-1 text-center">{idx + 1}</td>
-              <td className="border border-black px-1.5 py-1 text-left">{r.name}</td>
-              <td className="border border-black px-1 py-1 text-center">{r.qty}</td>
-              <td className="border border-black px-1 py-1 text-center">{r.unit}</td>
-              <td className="border border-black px-1.5 py-1 text-right">
+              <td className="border border-black px-1.5 py-1 text-center align-middle">{idx + 1}</td>
+              <td className="border border-black px-2 py-1 text-left align-middle">{r.name}</td>
+              <td className="border border-black px-1.5 py-1 text-center align-middle">{r.qty}</td>
+              <td className="border border-black px-1.5 py-1 text-center align-middle">{r.unit}</td>
+              <td className="border border-black px-1.5 py-1 text-right align-middle">
                 {formatDotNumber(r.unitPrice)}
               </td>
-              <td className="border border-black px-1.5 py-1 text-right">
+              <td className="border border-black px-1.5 py-1 text-right align-middle">
                 {formatDotNumber(r.total)}
               </td>
             </tr>
           ))}
           <tr>
-            <td className="border border-black px-1 py-1" />
-            <td colSpan={4} className="border border-black px-1.5 py-1 text-left font-bold">
-              Tổng cộng:
-            </td>
-            <td className="border border-black px-1.5 py-1 text-right font-bold">
-              {formatDotNumber(grandTotal)}
+            <td className="border border-black px-1.5 py-1" />
+            <td colSpan={5} className="border border-black px-2 py-1">
+              <div className="flex items-center justify-between gap-2">
+                <span>Tổng cộng:</span>
+                <span>{formatDotNumber(grandTotal)}</span>
+              </div>
             </td>
           </tr>
         </tbody>
       </table>
 
-      {/* Compact Payment Summary */}
-      <div className="mt-1.5 space-y-0.5 text-[11px] leading-tight">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-4">
-          <span>
-            Phương thức thanh toán: <strong>{paymentMethod}</strong>
-          </span>
-          <span className="font-bold">Tổng tiền thu: {formatDotNumber(grandTotal)} đ</span>
-        </div>
-        <p className="italic">Bằng chữ: {formatVietnameseWordsPlain(grandTotal)}</p>
-        {record.notes && <p>Ghi chú: {record.notes}</p>}
+      {/* Payment Summary */}
+      <div className="mt-1.5 space-y-0.5 text-[12px] leading-tight">
+        <p>Chiết khấu (%): 0</p>
+        <p>Phương thức thanh toán: {paymentMethod}</p>
+        <p className="font-bold">Tổng tiền thu: {formatDotNumber(grandTotal)}</p>
+        <p>Ghi bằng chữ: {formatVietnameseWordsPlain(grandTotal)}</p>
+        <p>Ghi chú: {record.notes || ''}</p>
       </div>
 
-      {/* Bottom QR Code (only for Chuyển khoản) & Cashier Signature */}
-      <div
-        className={`mt-2.5 flex items-start gap-4 ${isBankTransfer ? 'justify-between' : 'justify-end'
-          }`}
-      >
-        {isBankTransfer && (
-          <div className="flex max-w-[180px] flex-col items-center text-center">
-            {qrPayload ? (
-              <VectorQrCode value={qrPayload} size={88} />
-            ) : (
-              <div className="flex h-[88px] w-[88px] items-center justify-center border border-dashed border-black px-1.5 text-center text-[9.5px] leading-tight">
-                Chưa cấu hình TK ngân hàng
-              </div>
-            )}
-            <p className="mt-1 text-[10px] italic">
-              {isPaid ? 'Tra cứu hóa đơn' : 'Quét mã chuyển khoản'}
-            </p>
-            {!isPaid && qrPayload && (
-              <p className="mt-0.5 text-[9px] leading-tight">ND: {transferContent}</p>
-            )}
-          </div>
-        )}
+      {/* Bottom Invoice Lookup QR & Cashier Signature */}
+      <div className="mt-2.5 flex break-inside-avoid items-start justify-between gap-4">
+        <div className="flex flex-col items-center text-center">
+          <VectorQrCode value={lookupUrl} size={86} />
+          <p className="mt-1 text-[11.5px] font-bold italic">Tra cứu hóa đơn</p>
+        </div>
 
-        <div className="mr-2 text-center text-[11px] leading-tight">
+        <div className="mr-2 w-56 text-center text-[12px] leading-tight">
           <p>
             Ngày {day} tháng {month} năm {year}
           </p>
-          <p className="mt-0.5 font-bold">Người thu tiền</p>
+          <p className="mt-0.5">Người thu tiền</p>
           <div className="my-0.5 flex h-12 items-center justify-center">
             {cashierSignature && (
               <img
@@ -614,8 +609,6 @@ export function PrescriptionSlipPrint({
   const signatures = useDoctorSignatures(clinic?.id)
   const visitDate = new Date(record.visit_date)
   const validDate = !Number.isNaN(visitDate.getTime())
-  const hh = validDate ? String(visitDate.getHours()).padStart(2, '0') : '__'
-  const mm = validDate ? String(visitDate.getMinutes()).padStart(2, '0') : '__'
   const day = validDate ? String(visitDate.getDate()).padStart(2, '0') : '__'
   const month = validDate ? String(visitDate.getMonth() + 1).padStart(2, '0') : '__'
   const year = validDate ? String(visitDate.getFullYear()) : '____'
@@ -656,13 +649,6 @@ export function PrescriptionSlipPrint({
     allowDefaultWhenBlank: true,
   })
   const printedDoctorName = doctorDisplayName || doctorSignature?.doctor_name || ''
-
-  const subtitle =
-    category === 'decoction'
-      ? '(Dành cho kê đơn thuốc cổ truyền, thuốc dược liệu — Bài thuốc thang)'
-      : category === 'single_herbs'
-        ? '(Dành cho kê đơn thuốc cổ truyền, thuốc dược liệu — Vị thuốc)'
-        : '(Dành cho kê đơn thuốc cổ truyền, thuốc dược liệu)'
 
   const singleHerbItems = (record.pill_prescription_items ?? []).filter(
     (p) => p.item_type === 'vi_thuoc'
@@ -716,13 +702,13 @@ export function PrescriptionSlipPrint({
             {chartNumber && <p>Số BA: {chartNumber}</p>}
             {record.pharmacy_queue_number != null && (
               <p className="font-bold">
-                STT phát: #{String(record.pharmacy_queue_number).padStart(2, '0')}
+                STT: {String(record.pharmacy_queue_number).padStart(2, '0')}
               </p>
             )}
           </div>
           <div className="flex flex-col items-center">
             <VectorQrCode value={pharmacyQrPayload} size={54} />
-            <span className="mt-0.5 text-[8.5px] italic">Quét lấy STT</span>
+            <span className="mt-0.5 text-[8.5px] italic">Quét mã lấy STT</span>
           </div>
         </div>
       </div>
@@ -730,27 +716,16 @@ export function PrescriptionSlipPrint({
       {/* Centered Title */}
       <div className="my-1.5 text-center">
         <h1 className="text-[15px] font-bold uppercase tracking-wide">ĐƠN THUỐC</h1>
-        <p className="text-[10.5px] italic">{subtitle}</p>
       </div>
 
       {/* Compact Patient Info (4 concise lines) */}
-      <div className="space-y-0.5 border-y border-dotted border-black py-1.5 text-[11px] leading-tight">
+      <div className="space-y-0.5 py-1.5 text-[11px] leading-tight">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
           <span>
             Họ tên: <strong className="uppercase">{patient?.full_name || '—'}</strong>
           </span>
           <span>Ngày sinh: {patient?.date_of_birth ? formatDate(patient.date_of_birth) : '—'}</span>
-          <span className="inline-flex items-center gap-2">
-            <span>Giới:</span>
-            <span className="inline-flex items-center gap-0.5">
-              <span className="print-checkbox">{patient?.gender === 'Nam' ? 'X' : ''}</span>
-              <span>Nam</span>
-            </span>
-            <span className="inline-flex items-center gap-0.5">
-              <span className="print-checkbox">{patient?.gender === 'Nữ' ? 'X' : ''}</span>
-              <span>Nữ</span>
-            </span>
-          </span>
+          <span>Giới tính: {patient?.gender || '—'}</span>
         </div>
 
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5">
@@ -768,10 +743,9 @@ export function PrescriptionSlipPrint({
       <div className="mt-1.5 text-[11px] leading-snug">
         <p className="font-bold">Thuốc điều trị:</p>
 
-        {category === 'decoction' && (record.formula_name || Number(record.dosage_days) > 0) && (
+        {category === 'decoction' && Number(record.dosage_days) > 0 && (
           <p className="mt-0.5 pl-2 font-bold">
-            {record.formula_name ? `Bài thuốc: ${record.formula_name}` : 'Thuốc thang Đông y'}
-            {Number(record.dosage_days) > 0 ? ` — Số lượng: ${record.dosage_days} thang` : ''}
+            Số lượng: {record.dosage_days} thang
           </p>
         )}
 
@@ -814,8 +788,8 @@ export function PrescriptionSlipPrint({
       {/* Right-Aligned Prescriber Signature */}
       <div className="mt-2.5 flex justify-end">
         <div className="w-56 text-center text-[11px] leading-tight">
-          <p>
-            {hh} giờ {mm} phút, ngày {day} tháng {month} năm {year}
+          <p className="italic">
+            Ngày {day} tháng {month} năm {year}
           </p>
           <p className="mt-0.5 font-bold">Y/Bác sĩ điều trị</p>
           <p className="italic">(ký và ghi rõ họ tên)</p>
@@ -833,7 +807,7 @@ export function PrescriptionSlipPrint({
       </div>
 
       {/* Bottom Standard Footer */}
-      <div className="mt-2.5 border-t border-dotted border-black pt-1 text-[10px] leading-tight">
+      <div className="mt-2.5 pt-1 text-[10px] leading-tight">
         <p>
           - Khám bệnh lại xin mang theo đơn này.
           {record.follow_up_at ? ` Ngày hẹn tái khám: ${formatDate(record.follow_up_at)}` : ''}

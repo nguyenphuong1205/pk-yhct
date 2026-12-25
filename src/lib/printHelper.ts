@@ -18,7 +18,14 @@ export function usePrintPortal(
   useEffect(() => {
     if (!active) return
 
+    const prevTitle = document.title
+    const prevHtmlBg = document.documentElement.style.backgroundColor
+    const prevBodyBg = document.body.style.backgroundColor
+
     document.body.classList.add('printing-prescription')
+    document.documentElement.style.setProperty('background-color', '#ffffff', 'important')
+    document.body.style.setProperty('background-color', '#ffffff', 'important')
+    document.title = '\u200B'
 
     const styleEl = document.createElement('style')
     styleEl.setAttribute('data-print-page-size', pageSize)
@@ -27,6 +34,9 @@ export function usePrintPortal(
 
     const cleanup = () => {
       document.body.classList.remove('printing-prescription')
+      document.documentElement.style.backgroundColor = prevHtmlBg
+      document.body.style.backgroundColor = prevBodyBg
+      document.title = prevTitle
       styleEl.remove()
     }
 

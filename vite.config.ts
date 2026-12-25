@@ -23,7 +23,7 @@ export default defineConfig({
             },
             {
               name: 'vendor-qr',
-              test: /node_modules[\\/]qrcode[\\/]/,
+              test: /node_modules[\\/](qrcode|jsqr)[\\/]/,
             },
           ],
         },

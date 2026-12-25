@@ -5,44 +5,45 @@
   display: none;
 }
 
-@page prescription-a5 {
-  size: A5 portrait;
-  margin: 0;
-}
-
-@page invoice-a4 {
-  size: A4 portrait;
+@page {
   margin: 0;
 }
 
 @media print {
+  html,
+  body,
+  body.printing-prescription {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    background-image: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
+    color-scheme: light !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
   .no-print {
     display: none !important;
   }
 
-  body.printing-prescription > #root {
+  body.printing-prescription > *:not(.print-prescription-portal) {
     display: none !important;
   }
 
   body.printing-prescription > .print-prescription-portal {
     display: block !important;
     background: #ffffff !important;
-    color: #1c1917 !important;
+    background-color: #ffffff !important;
+    color: #000000 !important;
     margin: 0 !important;
-    padding: 10mm !important;
+    padding: 8mm 10mm !important;
     box-sizing: border-box !important;
-  }
-
-  body.printing-prescription > .print-prescription-portal.print-a5-sheet {
-    page: prescription-a5;
     width: 100% !important;
     max-width: 100% !important;
-  }
-
-  body.printing-prescription > .print-prescription-portal.print-a4-sheet {
-    page: invoice-a4;
-    width: 100% !important;
-    max-width: 100% !important;
+    box-shadow: none !important;
   }
 }
 

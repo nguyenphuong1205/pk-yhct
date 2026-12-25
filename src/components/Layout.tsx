@@ -13,6 +13,7 @@ import {
   Eye,
   EyeOff,
   FileHeart,
+  FileText,
   KeyRound,
   Leaf,
   LayoutDashboard,
@@ -53,6 +54,7 @@ export type NavKey =
   | 'treatments'
   | 'diseases'
   | 'formulas'
+  | 'chart_templates'
   | 'signatures'
   | 'settings'
   | 'clinic_rooms'
@@ -93,6 +95,7 @@ const DATA_SUB_ITEMS: NavItem[] = [
   { key: 'treatments', label: 'Thủ thuật YHCT', icon: Activity, parentLabel: 'Dữ liệu' },
   { key: 'diseases', label: 'Danh mục bệnh tật', icon: BookOpen, parentLabel: 'Dữ liệu' },
   { key: 'formulas', label: 'Bài thuốc thang', icon: ScrollText, parentLabel: 'Dữ liệu' },
+  { key: 'chart_templates', label: 'Bệnh án mẫu', icon: FileText, parentLabel: 'Dữ liệu' },
   { key: 'signatures', label: 'Chữ ký', icon: PenTool, parentLabel: 'Dữ liệu' },
 ]
 

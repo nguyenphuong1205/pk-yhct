@@ -18,6 +18,7 @@ export type AppNavKey =
   | 'treatments'
   | 'diseases'
   | 'formulas'
+  | 'chart_templates'
   | 'signatures'
   | 'settings'
   | 'clinic_rooms'
@@ -85,6 +86,7 @@ const ALL_CLINICAL_NAVS: AppNavKey[] = [
   'treatments',
   'diseases',
   'formulas',
+  'chart_templates',
   'signatures',
   'user_profile',
 ]

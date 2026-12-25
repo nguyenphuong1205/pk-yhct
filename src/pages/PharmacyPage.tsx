@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { ChangeEvent, FormEvent } from 'react'
 import { createPortal } from 'react-dom'
+import jsQR from 'jsqr'
 import {
   Ban,
   BriefcaseMedical,
@@ -11,6 +12,7 @@ import {
   Clock,
   ExternalLink,
   Eye,
+  ImageUp,
   Leaf,
   ListOrdered,
   PackageCheck,
@@ -106,8 +108,11 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
   const [lastCheckin, setLastCheckin] = useState<PharmacyCheckinResult | null>(null)
   const [cameraOpen, setCameraOpen] = useState(false)
   const [cameraError, setCameraError] = useState<string | null>(null)
+  const [cameraRetryKey, setCameraRetryKey] = useState(0)
+  const [decodingImage, setDecodingImage] = useState(false)
   const qrInputRef = useRef<HTMLInputElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const qrImageInputRef = useRef<HTMLInputElement | null>(null)
   const cameraHandledRef = useRef(false)
 
   // Preparation modal & local weighing checklist
@@ -207,7 +212,7 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
     void submitQrCheckin(qrInput)
   }
 
-  // Optional live Camera QR scanner (uses browser BarcodeDetector when supported)
+  // Live Camera QR scanner (supports both native BarcodeDetector and cross-browser jsQR fallback)
   useEffect(() => {
     if (!cameraOpen) return
     let active = true
@@ -216,15 +221,64 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
     cameraHandledRef.current = false
     setCameraError(null)
 
+    const formatCameraError = (err: unknown): string => {
+      const name =
+        err && typeof err === 'object' && 'name' in err
+          ? String((err as { name?: unknown }).name ?? '')
+          : ''
+      const message = err instanceof Error ? err.message : ''
+      const lower = `${name} ${message}`.toLowerCase()
+
+      if (lower.includes('notallowed') || lower.includes('permission denied')) {
+        return 'Trình duyệt hoặc Windows đang chặn quyền truy cập Camera (Permission denied). Hãy bấm biểu tượng ổ khóa / cài đặt bên trái thanh địa chỉ trình duyệt → Camera → Cho phép (Allow), đồng thời kiểm tra Windows Settings → Privacy & security → Camera đã bật cho ứng dụng máy tính, rồi bấm "Thử lại mở Camera".'
+      }
+      if (lower.includes('notfound') || lower.includes('devicesnotfound')) {
+        return 'Không tìm thấy Camera / Webcam nào trên thiết bị này. Bạn có thể chọn ảnh mã QR, dùng máy quét QR cầm tay hoặc quét bằng điện thoại.'
+      }
+      if (lower.includes('notreadable') || lower.includes('trackstarterror')) {
+        return 'Camera đang được sử dụng bởi ứng dụng khác (Zalo, Zoom, Teams...). Vui lòng đóng ứng dụng đó rồi bấm "Thử lại mở Camera".'
+      }
+      if (lower.includes('securityerror') || lower.includes('insecure')) {
+        return 'Trình duyệt chỉ cho phép mở Camera trên HTTPS hoặc http://localhost. Nếu đang mở bằng địa chỉ IP mạng LAN (http://192.168.x.x), hãy chuyển sang http://localhost:5173 hoặc domain HTTPS.'
+      }
+      return message
+        ? `Không thể mở Camera: ${message}`
+        : 'Không thể mở Camera để quét mã QR.'
+    }
+
     const startCamera = async () => {
       try {
-        if (!navigator.mediaDevices?.getUserMedia) {
-          setCameraError('Trình duyệt không hỗ trợ truy cập Camera. Hãy dùng máy quét QR cầm tay hoặc quét bằng điện thoại.')
+        if (!window.isSecureContext) {
+          setCameraError(
+            'Trình duyệt chặn Camera vì trang đang mở qua kết nối HTTP không bảo mật (ví dụ IP mạng LAN). Hãy mở bằng http://localhost:5173 hoặc địa chỉ HTTPS.'
+          )
           return
         }
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment' },
-        })
+        if (!navigator.mediaDevices?.getUserMedia) {
+          setCameraError(
+            'Trình duyệt không hỗ trợ truy cập Camera. Hãy chọn ảnh mã QR, dùng máy quét QR cầm tay hoặc quét bằng điện thoại.'
+          )
+          return
+        }
+
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' } },
+            audio: false,
+          })
+        } catch (firstErr) {
+          const errName =
+            firstErr && typeof firstErr === 'object' && 'name' in firstErr
+              ? String((firstErr as { name?: unknown }).name ?? '')
+              : ''
+          // Fallback to default camera if environment constraint fails on desktop webcams
+          if (errName === 'OverconstrainedError' || errName === 'NotFoundError') {
+            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+          } else {
+            throw firstErr
+          }
+        }
+
         if (!active) {
           stream.getTracks().forEach((t) => t.stop())
           return
@@ -242,24 +296,40 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
           }
         ).BarcodeDetector
 
-        if (!BarcodeDetectorCtor) {
-          setCameraError(
-            'Trình duyệt hiện tại chưa hỗ trợ nhận diện QR trực tiếp từ Webcam (hãy dùng Chrome/Edge mới, máy quét QR cầm tay, hoặc quét trực tiếp bằng camera điện thoại).'
-          )
-          return
-        }
+        const detector = BarcodeDetectorCtor
+          ? new BarcodeDetectorCtor({ formats: ['qr_code'] })
+          : null
 
-        const detector = new BarcodeDetectorCtor({ formats: ['qr_code'] })
+        const canvas = document.createElement('canvas')
+        const ctx = canvas.getContext('2d', { willReadFrequently: true })
+
         const scanTick = async () => {
           if (!active || cameraHandledRef.current || !videoRef.current) return
+          const video = videoRef.current
           try {
-            if (videoRef.current.readyState >= 2) {
-              const results = await detector.detect(videoRef.current)
-              const val = results[0]?.rawValue?.trim()
-              if (val) {
+            if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+              let decodedValue = ''
+
+              if (detector) {
+                const results = await detector.detect(video)
+                decodedValue = results[0]?.rawValue?.trim() ?? ''
+              }
+
+              if (!decodedValue && ctx) {
+                canvas.width = video.videoWidth
+                canvas.height = video.videoHeight
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+                const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
+                const code = jsQR(imageData.data, imageData.width, imageData.height, {
+                  inversionAttempts: 'dontInvert',
+                })
+                decodedValue = code?.data?.trim() ?? ''
+              }
+
+              if (decodedValue) {
                 cameraHandledRef.current = true
                 setCameraOpen(false)
-                void submitQrCheckin(val)
+                void submitQrCheckin(decodedValue)
                 return
               }
             }
@@ -267,17 +337,13 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
             // ignore transient frame read errors
           }
           if (active) {
-            timerId = window.setTimeout(() => void scanTick(), 300)
+            timerId = window.setTimeout(() => void scanTick(), 250)
           }
         }
         void scanTick()
       } catch (err) {
         if (active) {
-          setCameraError(
-            err instanceof Error
-              ? `Không thể mở Camera: ${err.message}`
-              : 'Không thể mở Camera để quét mã QR.'
-          )
+          setCameraError(formatCameraError(err))
         }
       }
     }
@@ -289,7 +355,53 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
       if (timerId !== null) window.clearTimeout(timerId)
       if (stream) stream.getTracks().forEach((t) => t.stop())
     }
-  }, [cameraOpen, submitQrCheckin])
+  }, [cameraOpen, cameraRetryKey, submitQrCheckin])
+
+  const handleDecodeQrImage = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+
+    setDecodingImage(true)
+    setCameraError(null)
+    try {
+      const objectUrl = URL.createObjectURL(file)
+      try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image()
+          el.onload = () => resolve(el)
+          el.onerror = () => reject(new Error('Không thể đọc file ảnh đã chọn.'))
+          el.src = objectUrl
+        })
+
+        const maxDim = 1280
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height))
+        const w = Math.max(1, Math.round(img.width * scale))
+        const h = Math.max(1, Math.round(img.height * scale))
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext('2d')
+        if (!ctx) throw new Error('Trình duyệt không hỗ trợ xử lý ảnh.')
+        ctx.drawImage(img, 0, 0, w, h)
+        const imageData = ctx.getImageData(0, 0, w, h)
+        const decoded = jsQR(imageData.data, w, h, { inversionAttempts: 'attemptBoth' })
+        const val = decoded?.data?.trim()
+        if (!val) {
+          setCameraError('Không nhận diện được mã QR trong ảnh đã chọn. Hãy chụp rõ hơn và thử lại.')
+          return
+        }
+        setCameraOpen(false)
+        void submitQrCheckin(val)
+      } finally {
+        URL.revokeObjectURL(objectUrl)
+      }
+    } catch (err) {
+      setCameraError(err instanceof Error ? err.message : 'Không thể giải mã QR từ ảnh.')
+    } finally {
+      setDecodingImage(false)
+    }
+  }
 
   const updateDispenseStatus = async (rec: PharmacyRecord, nextStatus: DispenseStatus) => {
     const patName = rec.patients?.full_name || 'bệnh nhân'
@@ -1137,7 +1249,36 @@ export function PharmacyPage({ onOpenMedicalRecord, onNotify }: PharmacyPageProp
             </div>
           )}
 
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {cameraError && (
+                <button
+                  type="button"
+                  onClick={() => setCameraRetryKey((k) => k + 1)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Thử lại mở Camera
+                </button>
+              )}
+              <input
+                ref={qrImageInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={(e) => void handleDecodeQrImage(e)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={decodingImage}
+                onClick={() => qrImageInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
+              >
+                <ImageUp className="h-3.5 w-3.5" />
+                {decodingImage ? 'Đang đọc QR...' : 'Chọn ảnh mã QR'}
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => setCameraOpen(false)}

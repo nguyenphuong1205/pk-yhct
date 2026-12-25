@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  ChevronDown,
+  FileText,
   Printer,
   Save,
   Search,
+  Sparkles,
   X,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
@@ -23,6 +26,8 @@ import {
 import type { CatalogDiseaseItem, DiseaseCatalogType } from '../lib/icd10Catalog'
 import { OutpatientChartPrint, TreatmentSheetPrint } from './OutpatientChartPrint'
 import type {
+  ClinicalTemplate,
+  Json,
   MedicalRecord,
   OutpatientMedicalChart,
   Patient,
@@ -30,6 +35,10 @@ import type {
   PrescriptionItem,
   RecordTreatment,
 } from '../types/database'
+import {
+  applyChartTemplateToFormData,
+  extractChartTemplateData,
+} from '../lib/chartTemplateUtils'
 import {
   OUTCOME_LABELS,
   createDefaultChartFormData,
@@ -640,9 +649,91 @@ export function OutpatientChartModal({
   )
   const [saving, setSaving] = useState(false)
   const [printMode, setPrintMode] = useState<'chart' | 'sheet' | null>(null)
+  const [chartTemplates, setChartTemplates] = useState<ClinicalTemplate[]>([])
+  const [templateMenuOpen, setTemplateMenuOpen] = useState(false)
+  const [savingAsTemplate, setSavingAsTemplate] = useState(false)
+  const templateMenuRef = useRef<HTMLDivElement>(null)
   const justSavedChartIdRef = useRef<number | null>(null)
   const patientRecordsRef = useRef(patientRecords)
   patientRecordsRef.current = patientRecords
+
+  const loadChartTemplates = useCallback(async () => {
+    if (!permissions.canEditClinical) return
+    const { data } = await supabase
+      .from('clinical_templates')
+      .select('*')
+      .order('name', { ascending: true })
+    setChartTemplates(data ?? [])
+  }, [permissions.canEditClinical])
+
+  useEffect(() => {
+    if (!inline && !open) return
+    void loadChartTemplates()
+  }, [inline, open, loadChartTemplates])
+
+  useEffect(() => {
+    if (!templateMenuOpen) return
+    const onOutside = (e: MouseEvent) => {
+      if (templateMenuRef.current && !templateMenuRef.current.contains(e.target as Node)) {
+        setTemplateMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onOutside)
+    return () => document.removeEventListener('mousedown', onOutside)
+  }, [templateMenuOpen])
+
+  const handleApplyChartTemplate = (tpl: ClinicalTemplate) => {
+    setFormData((prev) => applyChartTemplateToFormData(prev, tpl))
+    setTemplateMenuOpen(false)
+    onNotify(`Đã áp dụng bệnh án mẫu "${tpl.name}".`)
+  }
+
+  const handleSaveCurrentAsTemplate = async () => {
+    if (!user || !profile?.clinic_id) return
+    const suggested =
+      formData.yhhd_exam_main.trim() ||
+      formData.yhct_exam_main.trim() ||
+      formData.tcm_diag_benh_danh.trim() ||
+      ''
+    const tplName = window.prompt('Nhập tên Bệnh án mẫu muốn lưu:', suggested)
+    if (!tplName || !tplName.trim()) return
+
+    setSavingAsTemplate(true)
+    try {
+      const tplData = extractChartTemplateData(formData)
+      const icdDiagnoses: Array<Record<string, unknown>> = []
+      if (tplData.yhhd_exam_main || tplData.yhct_exam_main) {
+        icdDiagnoses.push({
+          id: 'primary',
+          icdCode: tplData.yhhd_exam_main_code,
+          icdName: tplData.yhhd_exam_main,
+          yhctCode: tplData.yhct_exam_main_code,
+          yhctName: tplData.yhct_exam_main,
+          isPrimary: true,
+        })
+      }
+
+      const { error } = await supabase.from('clinical_templates').insert({
+        clinic_id: profile.clinic_id,
+        user_id: user.id,
+        name: tplName.trim(),
+        treatment_principle: tplData.tcm_treatment_principle.trim() || null,
+        icd_diagnoses: icdDiagnoses as unknown as Json,
+        chart_data: tplData as unknown as Json,
+      })
+      if (error) throw error
+      setTemplateMenuOpen(false)
+      onNotify(`Đã lưu bệnh án mẫu "${tplName.trim()}" vào danh mục Bệnh án mẫu!`)
+      await loadChartTemplates()
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Không thể lưu bệnh án mẫu.',
+        'error'
+      )
+    } finally {
+      setSavingAsTemplate(false)
+    }
+  }
 
   useEffect(() => {
     if (!inline && !open) return
@@ -813,6 +904,61 @@ export function OutpatientChartModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {permissions.canEditClinical && (
+              <div ref={templateMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setTemplateMenuOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  Bệnh án mẫu
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+                {templateMenuOpen && (
+                  <div className="absolute right-0 z-40 mt-1.5 w-72 overflow-hidden rounded-xl border border-stone-200 bg-white shadow-xl">
+                    <div className="border-b border-stone-100 bg-stone-50/80 px-3 py-2 text-[11px] font-bold text-stone-600">
+                      Áp dụng bệnh án mẫu ({chartTemplates.length})
+                    </div>
+                    <div className="max-h-60 overflow-y-auto divide-y divide-stone-100">
+                      {chartTemplates.length === 0 ? (
+                        <p className="px-3 py-4 text-center text-[11px] text-stone-400">
+                          Chưa có bệnh án mẫu nào. Bạn có thể tạo trong menu Dữ liệu → Bệnh án mẫu
+                          hoặc lưu ngay bệnh án hiện tại.
+                        </p>
+                      ) : (
+                        chartTemplates.map((tpl) => (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            onClick={() => handleApplyChartTemplate(tpl)}
+                            className="flex w-full flex-col gap-0.5 px-3 py-2 text-left text-xs transition hover:bg-emerald-50"
+                          >
+                            <span className="font-semibold text-stone-900">{tpl.name}</span>
+                            {tpl.notes && (
+                              <span className="line-clamp-1 text-[10.5px] text-stone-500">
+                                {tpl.notes}
+                              </span>
+                            )}
+                          </button>
+                        ))
+                      )}
+                    </div>
+                    <div className="border-t border-stone-100 bg-stone-50/60 p-2">
+                      <button
+                        type="button"
+                        disabled={savingAsTemplate}
+                        onClick={() => void handleSaveCurrentAsTemplate()}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        {savingAsTemplate ? 'Đang lưu mẫu...' : 'Lưu bệnh án hiện tại làm mẫu'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             <button
               type="button"
               onClick={() => setPrintMode('chart')}
@@ -1597,7 +1743,7 @@ export function OutpatientChartModal({
                         />
                       </div>
                       <p className="text-xs font-bold text-stone-800">
-                        Bác sĩ điều trị
+                        Thầy thuốc khám bệnh, chữa bệnh
                       </p>
                       <p className="mt-0.5 text-[11px] italic text-stone-400">(Ký, ghi rõ họ tên)</p>
                       <div className="my-2 flex h-14 w-full items-center justify-center">
@@ -2162,7 +2308,7 @@ export function OutpatientChartModal({
                         />
                       </div>
                       <p className="text-xs font-bold text-stone-800">
-                        Bác sĩ điều trị
+                        Thầy thuốc khám bệnh, chữa bệnh
                       </p>
                       <p className="mt-0.5 text-[11px] italic text-stone-400">(Ký, ghi rõ họ tên)</p>
                       <div className="my-2 flex h-14 w-full items-center justify-center">
@@ -2447,7 +2593,7 @@ export function OutpatientChartModal({
                         />
                       </div>
                       <p className="text-xs font-bold text-stone-800">
-                        Bác sĩ điều trị
+                        Thầy thuốc khám bệnh, chữa bệnh
                       </p>
                       <p className="mt-0.5 text-[11px] italic text-stone-400">(Ký, ghi rõ họ tên)</p>
                       <div className="my-2 flex h-14 w-full items-center justify-center">

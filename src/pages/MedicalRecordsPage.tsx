@@ -221,8 +221,7 @@ export function MedicalRecordsPage({
   } | null>(null)
   const [savingVisitTime, setSavingVisitTime] = useState(false)
   const [loadingCharts, setLoadingCharts] = useState(false)
-  const [selectedChartMode, setSelectedChartMode] = useState<'latest' | 'new' | number>('latest')
-  const [newChartNonce, setNewChartNonce] = useState(0)
+  const [selectedChartMode, setSelectedChartMode] = useState<'latest' | number>('latest')
   const [printMenuOpen, setPrintMenuOpen] = useState(false)
 
   // Print portal
@@ -357,7 +356,6 @@ export function MedicalRecordsPage({
   }, [selectedPatientId, selectedDossierKey, loadPatientCharts])
 
   const activePatientChart = useMemo(() => {
-    if (selectedChartMode === 'new') return null
     if (typeof selectedChartMode === 'number') {
       return patientCharts.find((c) => c.id === selectedChartMode) ?? null
     }
@@ -3053,20 +3051,6 @@ export function MedicalRecordsPage({
                           )
                         })}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedChartMode('new')
-                          setNewChartNonce((n) => n + 1)
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${selectedChartMode === 'new'
-                          ? 'bg-emerald-700 text-white shadow-2xs'
-                          : 'border border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50'
-                          }`}
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        Lập bệnh án mới
-                      </button>
                     </div>
                   )}
 
@@ -3084,7 +3068,6 @@ export function MedicalRecordsPage({
                     >
                       <OutpatientChartModal
                         inline
-                        resetKey={newChartNonce}
                         patient={selectedPatient}
                         chart={activePatientChart}
                         patientRecords={patientEpisodes}
